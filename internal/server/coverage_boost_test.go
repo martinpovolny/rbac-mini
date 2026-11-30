@@ -104,9 +104,11 @@ func TestGroupUpdateMissingWithDescriptionOnly(t *testing.T) {
 	}
 }
 
-// TestClosedDBUnexpectedErrors hits roleWriteError/groupWriteError 500
-// branches when the store is closed mid-request.
-func TestClosedDBUnexpectedErrors(t *testing.T) {
+// TestClosedDBIs503 hits the roleWriteError/groupWriteError store-failure
+// branches when the store is closed mid-request: an unreachable store is a
+// retryable 503, not an opaque 500 (COST-8624). The 500 "unexpected error"
+// path is covered by TestUnexpectedErrorIs500.
+func TestClosedDBIs503(t *testing.T) {
 	s, header := testServerSeeded(t)
 	t.Setenv("ROLE_CREATE_ALLOW_LIST", "cost-management")
 	_ = s.db.Close()
@@ -139,8 +141,8 @@ func TestClosedDBUnexpectedErrors(t *testing.T) {
 			req.Header.Set("X-Rh-Identity", header)
 			rec := httptest.NewRecorder()
 			s.ServeHTTP(rec, req)
-			if rec.Code != http.StatusInternalServerError {
-				t.Fatalf("status = %d, want 500 (body: %s)", rec.Code, rec.Body.String())
+			if rec.Code != http.StatusServiceUnavailable {
+				t.Fatalf("status = %d, want 503 (body: %s)", rec.Code, rec.Body.String())
 			}
 		})
 	}

@@ -117,7 +117,39 @@ Query semantics ([management/querysets.py:244-270](https://github.com/RedHatInsi
    only `enabled` supported.
 
 Errors: `400` on bad `order_by`/`status`/v2-org misuse; never `403` from this
-endpoint (koku maps non-200 `[]` → deny, `5xx`/conn-error → `424`).
+endpoint (koku maps non-200 `[]` → deny, `5xx`/conn-error → `424`). An
+unreachable or timed-out store answers `503` (see
+[Status codes](#status-codes)); the unknown-principal case above stays
+`200 []` and must never become `404`.
+
+### Status codes
+
+Failure codes are conventional so callers and the load harness
+([LOADTEST.md](LOADTEST.md#measurement-method)) can tell a caller mistake from a
+retryable store problem from a bug. Body is always the v1 envelope
+`{"errors":[{"detail","status"}]}`.
+
+| Code | When |
+|---|---|
+| `400` | Invalid query/body, bad enum, duplicate role or group name, unknown permission, protected (system / `platform_default` / `admin_default`) group or role |
+| `401` | Missing or invalid `x-rh-identity` |
+| `404` | Unknown group, role, or (on group membership writes) principal — **tenant-scoped**: another tenant's UUID/username is indistinguishable from a missing one |
+| `500` | Unexpected internal error (a store query ran and failed): `"unexpected error"` |
+| `503` | Store unreachable or timed out (closed pool, dropped connection, network error, deadline): `"database unreachable"`. Retryable. Same code `ready/` uses |
+
+Intentional contract changes (COST-8624), aligned with upstream insights-rbac
+except where noted:
+
+* `POST`/`DELETE /groups/{uuid}/roles/` with an unknown role UUID → `404`
+  (was `400`; upstream raises `Http404`, `management/group/definer.py`).
+* `POST /groups/{uuid}/principals/` with an unknown username → `404`
+  (was `400`; upstream returns `404`, `management/group/view.py`).
+  Bootstrapped service-account usernames count as unknown here (§3).
+* Store-unreachable / timeout → `503` on every API handler instead of `500`.
+  This is a deliberate improvement over Django, which has no such split.
+  `GET /access/` therefore answers `503` (koku: `5xx` → `424`), never a
+  misleading `200 []`.
+* Unchanged `400`: duplicate role name, unknown permission, protected group.
 
 ### Role and group shapes
 
@@ -216,7 +248,7 @@ such as `cost-mgmt-operator` that never appear in Keycloak's usable user list
 
 Group membership for those principals is owned by the bootstrap job.
 `POST`/`DELETE /groups/{uuid}/principals/` resolve only `type=user`, so they
-return 400 for bootstrapped gateway usernames; `GET .../principals/` defaults
+return 404 (unknown principal) for bootstrapped gateway usernames; `GET .../principals/` defaults
 to `principal_type=user` and hides them unless `type=service-account` or
 `type=all` is requested. Widening the members API for service accounts is a
 follow-up product decision, not part of the bootstrap path.

@@ -361,12 +361,13 @@ func (e ErrUnknownPrincipals) Error() string {
 }
 
 // AddMembers adds existing tenant principals to a group. Unknown usernames
-// are a 400 like Django's add/remove validation.
+// return ErrUnknownPrincipals (the HTTP layer answers 404, like upstream).
 func AddMembers(db *store.DB, orgID, groupUUID string, usernames []string) error {
 	return changeMembers(db, orgID, groupUUID, usernames, true)
 }
 
-// RemoveMembers removes principals from a group; unknown names are a 400.
+// RemoveMembers removes principals from a group; unknown names return
+// ErrUnknownPrincipals (404 at the HTTP layer).
 func RemoveMembers(db *store.DB, orgID, groupUUID string, usernames []string) error {
 	return changeMembers(db, orgID, groupUUID, usernames, false)
 }

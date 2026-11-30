@@ -16,6 +16,14 @@ Users must already exist (seed them first, e.g. with
 `rbac-go bootstrap --org 100001 --users $(...))`. All users share one
 x-rh-identity shape; only the username varies.
 
+Failures are attributed, not just counted: every failed request is recorded by
+HTTP status (errors_by_status) and by kind (errors_by_kind: timeout,
+connection_error, http_4xx, http_5xx, client_exception). `errors` stays the
+grand total. --timeout (seconds, default 30) is the per-socket-operation
+timeout: it bounds each blocking connect/read, not the total request duration,
+so a server that trickles bytes can still outlive it without being counted as
+a timeout.
+
 Compares runs via --save/--compare JSON result files.
 """
 
@@ -25,6 +33,7 @@ import concurrent.futures
 import http.client
 import json
 import random
+import socket
 import statistics
 import sys
 import time
@@ -69,13 +78,53 @@ def expand_users(spec):
     return [f"{prefix}-{i}" for i in range(lo, hi + 1)]
 
 
-def worker(base, path, headers_list, picks):
-    """One thread: reuse a single connection, record latencies in ms."""
+ERROR_KINDS = ("timeout", "connection_error", "http_4xx", "http_5xx", "client_exception")
+
+
+def new_errors():
+    return {"by_status": {}, "by_kind": {k: 0 for k in ERROR_KINDS}}
+
+
+def classify_exception(exc):
+    """Map a client-side exception to an error kind.
+
+    Order matters: timeouts are OSErrors, and http.client.RemoteDisconnected is
+    both a ConnectionError and a BadStatusLine, so the specific checks come first.
+    """
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return "timeout"
+    if isinstance(exc, (ConnectionError, socket.gaierror)):
+        return "connection_error"
+    return "client_exception"
+
+
+def record_http_status(errors, status):
+    errors["by_status"][str(status)] = errors["by_status"].get(str(status), 0) + 1
+
+
+def record_http_kind(errors, status):
+    errors["by_kind"]["http_5xx" if status >= 500 else "http_4xx"] += 1
+
+
+def merge_errors(into, other):
+    for status, n in other["by_status"].items():
+        into["by_status"][status] = into["by_status"].get(status, 0) + n
+    for kind, n in other["by_kind"].items():
+        into["by_kind"][kind] += n
+
+
+def error_total(errors):
+    return sum(errors["by_kind"].values())
+
+
+def worker(base, path, headers_list, picks, timeout=30.0):
+    """One thread: reuse a single connection, record latencies in ms and
+    failures by status and kind."""
     url = urllib.parse.urlparse(base)
     conn_cls = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
     port = url.port or (443 if url.scheme == "https" else 80)
-    conn = conn_cls(url.hostname, port, timeout=30)
-    lat, errors = [], 0
+    conn = conn_cls(url.hostname, port, timeout=timeout)
+    lat, errors = [], new_errors()
     try:
         for pick in picks:
             headers = {"X-Rh-Identity": headers_list[pick]}
@@ -83,18 +132,22 @@ def worker(base, path, headers_list, picks):
             try:
                 conn.request("GET", path, headers=headers)
                 resp = conn.getresponse()
+                if resp.status != 200:
+                    # Record the status as soon as the headers arrive: a body
+                    # read that times out must not lose it.
+                    record_http_status(errors, resp.status)
                 resp.read()
                 if resp.status != 200:
-                    errors += 1
+                    record_http_kind(errors, resp.status)
                 else:
                     lat.append((time.perf_counter() - start) * 1000.0)
-            except Exception:
-                errors += 1
+            except Exception as exc:
+                errors["by_kind"][classify_exception(exc)] += 1
                 try:
                     conn.close()
                 except Exception:
                     pass
-                conn = conn_cls(url.hostname, port, timeout=30)
+                conn = conn_cls(url.hostname, port, timeout=timeout)
     finally:
         conn.close()
     return lat, errors
@@ -112,6 +165,8 @@ def main():
     ap.add_argument("--concurrency", type=int, default=20)
     ap.add_argument("--requests", type=int, default=2000, help="total requests")
     ap.add_argument("--warmup", type=int, default=200, help="warmup requests (excluded)")
+    ap.add_argument("--timeout", type=float, default=30.0,
+                    help="per-socket-operation timeout in seconds (default 30); a blocking connect/read past it is counted as 'timeout'")
     ap.add_argument("--save", default=None, help="write JSON result to file")
     ap.add_argument("--compare", default=None, help="compare against saved JSON result")
     args = ap.parse_args()
@@ -122,21 +177,21 @@ def main():
 
     def run(total):
         per_thread = total // args.concurrency
-        lat, errors = [], 0
+        lat, errors = [], new_errors()
         t0 = time.perf_counter()
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as ex:
             futs = []
             for t in range(args.concurrency):
                 rng = random.Random(t)
                 picks = [rng.randrange(len(headers)) for _ in range(per_thread)]
-                futs.append(ex.submit(worker, args.base_url, path, headers, picks))
+                futs.append(ex.submit(worker, args.base_url, path, headers, picks, args.timeout))
             for f in concurrent.futures.as_completed(futs):
                 l, e = f.result()
                 lat.extend(l)
-                errors += e
+                merge_errors(errors, e)
         return lat, errors, time.perf_counter() - t0
 
-    worker(args.base_url, path, headers, range(len(headers)))  # prime: one request per user
+    worker(args.base_url, path, headers, range(len(headers)), args.timeout)  # prime: one request per user
     run(args.warmup)  # warmup: connections, caches, query plans
     lat, errors, elapsed = run(args.requests)
 
@@ -145,7 +200,9 @@ def main():
         "users": len(usernames),
         "concurrency": args.concurrency,
         "requests": len(lat),
-        "errors": errors,
+        "errors": error_total(errors),
+        "errors_by_status": dict(sorted(errors["by_status"].items())),
+        "errors_by_kind": errors["by_kind"],
         "elapsed_s": round(elapsed, 3),
         "rps": round(len(lat) / elapsed, 1) if elapsed else 0,
         "mean_ms": round(statistics.mean(lat), 3) if lat else 0,

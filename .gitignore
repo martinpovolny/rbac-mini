@@ -18,3 +18,6 @@ coverage.html
 
 # Agent task folders (plans, QA reports, scratch notes) — never commit
 .cursor/
+
+# Python bytecode (loadtest harness tests)
+__pycache__/

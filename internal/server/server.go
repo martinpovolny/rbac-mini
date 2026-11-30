@@ -120,7 +120,7 @@ func (s *Server) handlePrincipals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := ensureTenant(s.db, user.OrgID); err != nil {
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	q := r.URL.Query()
@@ -146,7 +146,7 @@ func (s *Server) handlePrincipals(w http.ResponseWriter, r *http.Request) {
 	}
 	items, total, err := principal.List(s.db, user.OrgID, filter)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	if filter.UsernameOnly {
@@ -292,6 +292,26 @@ func writeError(w http.ResponseWriter, code int, detail string) {
 	})
 }
 
+// writeStoreError answers a store failure: 503 when the store is unavailable
+// or timed out, 500 "unexpected error" for anything else.
+func writeStoreError(w http.ResponseWriter, err error) {
+	if store.IsUnavailable(err) {
+		writeError(w, http.StatusServiceUnavailable, "database unreachable")
+		return
+	}
+	writeError(w, http.StatusInternalServerError, "unexpected error")
+}
+
+// writeNotFoundOrStoreError maps sql.ErrNoRows to 404 and any other failure
+// through writeStoreError, so a store outage is not reported as "not found".
+func writeNotFoundOrStoreError(w http.ResponseWriter, err error) {
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	writeStoreError(w, err)
+}
+
 // ensureTenant creates the tenant row on first sight (bootstrap behavior,
 // SPEC §4). Idempotent and portable (works on SQLite and Postgres).
 func ensureTenant(db *store.DB, orgID string) error {
@@ -317,7 +337,7 @@ func (s *Server) handleAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := ensureTenant(s.db, user.OrgID); err != nil {
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 
@@ -368,7 +388,7 @@ func (s *Server) handleAccess(w http.ResponseWriter, r *http.Request) {
 
 	entries, err := access.Query(s.db, user.OrgID, principal, apps, user.Admin)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	if orderBy != "" {
@@ -465,7 +485,7 @@ func (s *Server) handlePermissions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := ensureTenant(s.db, user.OrgID); err != nil {
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	filter, _ := permissionFilter(r)
@@ -487,7 +507,7 @@ func (s *Server) handlePermissions(w http.ResponseWriter, r *http.Request) {
 	}
 	items, total, err := permission.List(s.db, user.OrgID, filter, limit, offset)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	link := func(off int, present bool) *string {
@@ -524,17 +544,23 @@ func (s *Server) handlePermissionOptions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if err := ensureTenant(s.db, user.OrgID); err != nil {
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	field := r.URL.Query().Get("field")
 	if field == "" {
 		field = "application"
 	}
+	switch field {
+	case "application", "resource_type", "verb":
+	default:
+		writeError(w, http.StatusBadRequest, "invalid field")
+		return
+	}
 	filter, _ := permissionFilter(r)
 	values, err := permission.Options(s.db, user.OrgID, field, filter)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid field")
+		writeStoreError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": values})
@@ -548,7 +574,7 @@ func (s *Server) handleRoleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := ensureTenant(s.db, user.OrgID); err != nil {
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	var body struct {
@@ -581,7 +607,7 @@ func (s *Server) handleRoleCreate(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, created)
@@ -618,7 +644,7 @@ func (s *Server) handleRolesList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := ensureTenant(s.db, user.OrgID); err != nil {
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	q := r.URL.Query()
@@ -664,7 +690,7 @@ func (s *Server) handleRolesList(w http.ResponseWriter, r *http.Request) {
 	}
 	items, total, err := role.List(s.db, user.OrgID, filter, limit, offset)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -695,7 +721,7 @@ func roleWriteError(w http.ResponseWriter, err error) {
 			strings.Contains(msg, "unique") {
 			writeError(w, http.StatusBadRequest, msg)
 		} else {
-			writeError(w, http.StatusInternalServerError, "unexpected error")
+			writeStoreError(w, err)
 		}
 	}
 }
@@ -779,7 +805,7 @@ func (s *Server) handleRoleDelete(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -832,7 +858,8 @@ func (s *Server) handleGroupRolesRemove(w http.ResponseWriter, r *http.Request) 
 func groupRolesWriteError(w http.ResponseWriter, err error) {
 	var unknown group.ErrUnknownRole
 	if errors.As(err, &unknown) {
-		writeError(w, http.StatusBadRequest, err.Error())
+		// Upstream raises Http404 for an unknown role (group/definer.py).
+		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
 	if strings.Contains(err.Error(), "cannot be modified") {
@@ -843,7 +870,7 @@ func groupRolesWriteError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	writeError(w, http.StatusInternalServerError, "unexpected error")
+	writeStoreError(w, err)
 }
 
 // handleGroupRoles serves GET /api/rbac/v1/groups/{uuid}/roles/.
@@ -871,7 +898,7 @@ func (s *Server) handleGroupRoles(w http.ResponseWriter, r *http.Request) {
 	}
 	items, total, err := group.Roles(s.db, user.OrgID, r.PathValue("uuid"), limit, offset)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "not found")
+		writeNotFoundOrStoreError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -900,7 +927,12 @@ func groupMembersBody(w http.ResponseWriter, r *http.Request) ([]string, bool) {
 func groupMembersError(w http.ResponseWriter, err error) {
 	var unknown group.ErrUnknownPrincipals
 	var protected group.ErrProtected
-	if errors.As(err, &unknown) || errors.As(err, &protected) {
+	if errors.As(err, &unknown) {
+		// Upstream answers 404 when the principal lookup is empty (group/view.py).
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if errors.As(err, &protected) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -908,7 +940,7 @@ func groupMembersError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	writeError(w, http.StatusInternalServerError, "unexpected error")
+	writeStoreError(w, err)
 }
 
 // handleGroupPrincipalsAdd serves POST /api/rbac/v1/groups/{uuid}/principals/.
@@ -995,7 +1027,7 @@ func (s *Server) handleGroupPrincipals(w http.ResponseWriter, r *http.Request) {
 	}
 	items, total, err := group.Members(s.db, user.OrgID, r.PathValue("uuid"), filter)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "not found")
+		writeNotFoundOrStoreError(w, err)
 		return
 	}
 	data := any(items)
@@ -1033,7 +1065,7 @@ func groupWriteError(w http.ResponseWriter, err error) {
 			strings.Contains(msg, "cannot be modified") {
 			writeError(w, http.StatusBadRequest, msg)
 		} else {
-			writeError(w, http.StatusInternalServerError, "unexpected error")
+			writeStoreError(w, err)
 		}
 	}
 }
@@ -1098,7 +1130,7 @@ func (s *Server) handleGroupDelete(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -1113,7 +1145,7 @@ func (s *Server) handleGroupDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	g, err := group.Get(s.db, user.OrgID, r.PathValue("uuid"))
 	if err != nil {
-		writeError(w, http.StatusNotFound, "not found")
+		writeNotFoundOrStoreError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, g)
@@ -1127,7 +1159,7 @@ func (s *Server) handleGroupCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := ensureTenant(s.db, user.OrgID); err != nil {
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	var body struct {
@@ -1147,7 +1179,7 @@ func (s *Server) handleGroupCreate(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, created)
@@ -1161,7 +1193,7 @@ func (s *Server) handleGroupsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := ensureTenant(s.db, user.OrgID); err != nil {
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	q := r.URL.Query()
@@ -1215,7 +1247,7 @@ func (s *Server) handleGroupsList(w http.ResponseWriter, r *http.Request) {
 	}
 	items, total, err := group.List(s.db, user.OrgID, filter, limit, offset)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "unexpected error")
+		writeStoreError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -1238,7 +1270,7 @@ func (s *Server) handleRoleAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	role, err := role.Get(s.db, user.OrgID, r.PathValue("uuid"))
 	if err != nil {
-		writeError(w, http.StatusNotFound, "not found")
+		writeNotFoundOrStoreError(w, err)
 		return
 	}
 	q := r.URL.Query()
@@ -1288,7 +1320,7 @@ func (s *Server) handleRoleDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	role, err := role.Get(s.db, user.OrgID, r.PathValue("uuid"))
 	if err != nil {
-		writeError(w, http.StatusNotFound, "not found")
+		writeNotFoundOrStoreError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, role)

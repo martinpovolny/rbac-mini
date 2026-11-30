@@ -4,7 +4,9 @@
 Reads results/<stage>/<label>-<n>.json, written by measure_config in env.sh.
 Each --group [STAGE/]LABEL=TITLE becomes one row and one chart group; STAGE/ reads
 results/<STAGE>/ instead of the results directory given. Latencies and rps
-are medians across that label's runs; max is the worst run; errors are summed.
+are medians across that label's runs; max is the worst run; errors are summed, and
+broken down by HTTP status and by kind (timeout, connection_error, http_4xx,
+http_5xx, client_exception) when the runs recorded them (older results did not).
 Writes REPORT.md and report.svg into the results directory unless told otherwise.
 """
 
@@ -22,6 +24,7 @@ DEFAULT_GROUPS = [
     ("django-nocache", "Django (policy cache off)"),
     ("go", "rbac-go (no cache)"),
 ]
+ERROR_KINDS = ("timeout", "connection_error", "http_4xx", "http_5xx", "client_exception")
 LATENCY_SERIES = [("p50_ms", "p50", "#2b6cb0"), ("p95_ms", "p95", "#dd6b20"), ("p99_ms", "p99", "#c53030")]
 THROUGHPUT_SERIES = [("rps", "req/s", "#2f855a")]
 
@@ -48,8 +51,19 @@ def summarise(runs):
     summary = {key: statistics.median(r[key] for r in data) for key in ("rps", "mean_ms", "p50_ms", "p95_ms", "p99_ms")}
     summary["max_ms"] = max(r["max_ms"] for r in data)
     summary["errors"] = sum(r["errors"] for r in data)
+    # Results saved before the error taxonomy have no breakdown: report zeros.
+    summary["errors_by_kind"] = {k: sum(r.get("errors_by_kind", {}).get(k, 0) for r in data) for k in ERROR_KINDS}
+    by_status = {}
+    for r in data:
+        for status, n in r.get("errors_by_status", {}).items():
+            by_status[status] = by_status.get(status, 0) + n
+    summary["errors_by_status"] = dict(sorted(by_status.items()))
     summary["runs"] = len(data)
     return summary
+
+
+def format_by_status(by_status):
+    return ", ".join(f"{status}: {n}" for status, n in sorted(by_status.items())) or "-"
 
 
 def markdown(rows):
@@ -76,6 +90,17 @@ def markdown(rows):
                 f"| {row['title']} | {name} | {r['rps']:.0f} | {r['mean_ms']:.1f} | {r['p50_ms']:.1f} "
                 f"| {r['p95_ms']:.1f} | {r['p99_ms']:.1f} | {r['max_ms']:.1f} | {r['errors']} | {r['elapsed_s']:.1f} |"
             )
+    lines += [
+        "",
+        "Errors by kind (HTTP statuses in the last column; `-` means none):",
+        "",
+        "| System | " + " | ".join(ERROR_KINDS) + " | HTTP status |",
+        "|---|" + "---:|" * len(ERROR_KINDS) + "---|",
+    ]
+    for row in rows:
+        s = row["summary"]
+        counts = " | ".join(str(s["errors_by_kind"][k]) for k in ERROR_KINDS)
+        lines.append(f"| {row['title']} | {counts} | {format_by_status(s['errors_by_status'])} |")
     return "\n".join(lines) + "\n"
 
 

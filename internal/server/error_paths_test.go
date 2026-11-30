@@ -7,9 +7,10 @@ import (
 	"testing"
 )
 
-// TestGroupRolesUnknownRole: POST/DELETE with a role UUID that does not exist
-// maps through groupRolesWriteError → 400 (ErrUnknownRole).
-func TestGroupRolesUnknownRole(t *testing.T) {
+// TestGroupRolesUnknownRoleIs404: POST/DELETE with a role UUID that does not
+// exist maps through groupRolesWriteError → 404 (ErrUnknownRole), matching
+// insights-rbac's Http404 in management/group/definer.py.
+func TestGroupRolesUnknownRoleIs404(t *testing.T) {
 	s, header := testServerSeeded(t)
 	groupUUID := groupUUID(t, s, header, "groupA")
 	ghost := "00000000-0000-4000-8000-000000000099"
@@ -20,8 +21,8 @@ func TestGroupRolesUnknownRole(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("assign unknown role: status = %d, want 400 (body: %s)", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("assign unknown role: status = %d, want 404 (body: %s)", rec.Code, rec.Body.String())
 	}
 	if !strings.Contains(rec.Body.String(), "not found") {
 		t.Errorf("assign body = %s, want not found", rec.Body.String())
@@ -32,8 +33,8 @@ func TestGroupRolesUnknownRole(t *testing.T) {
 	req.Header.Set("X-Rh-Identity", header)
 	rec = httptest.NewRecorder()
 	s.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("remove unknown role: status = %d, want 400 (body: %s)", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("remove unknown role: status = %d, want 404 (body: %s)", rec.Code, rec.Body.String())
 	}
 }
 

@@ -329,6 +329,7 @@ invalidate the numbers.
 | [up-go.sh](../scripts/loadtest/up-go.sh) | rbac-go image; drops and recreates the `rbacgo` database; migrate, seed, bootstrap; container |
 | [measure.sh](../scripts/loadtest/measure.sh) | Thin wrapper around `measure_config` in [env.sh](../scripts/loadtest/env.sh) |
 | [loadtest.py](../scripts/loadtest/loadtest.py) | The load generator (stdlib only) |
+| [test_loadtest.py](../scripts/loadtest/test_loadtest.py) | Stub-server tests for the error taxonomy and the report breakdown (`python3 scripts/loadtest/test_loadtest.py`) |
 | [capture-env.sh](../scripts/loadtest/capture-env.sh) | Writes `ENV.txt`: commits and uncommitted changes, image IDs, server versions, host |
 | [report.py](../scripts/loadtest/report.py) | Writes `REPORT.md` and `report.svg`; `--group STAGE/LABEL=TITLE` reads another stage |
 | [native.sh](../scripts/loadtest/native.sh) | Native reference rows |
@@ -408,12 +409,48 @@ with no Redis at all.
 
 * `rps`: successful requests divided by wall-clock elapsed time.
 * `mean_ms`, `p50_ms`, `p95_ms`, `p99_ms`, `max_ms`: over successful (200) responses.
-* `errors`: non-200 responses plus exceptions. The tool does not record which kind, so a
-  cause has to be inferred from logs.
+* `errors`: the grand total of failed requests (non-200 responses plus client-side
+  exceptions). It always equals the sum of `errors_by_kind`, and older result files carry only
+  this field.
+* `errors_by_status`: failed responses by HTTP status, for example `{"500": 2, "503": 1}`.
+  Empty when no failure had a status. A response whose headers arrived but whose
+  body read failed keeps its status here while counting as the body-read failure
+  kind below, so the status total can be smaller than `errors`.
+* `errors_by_kind`: every failure in exactly one bucket. All five keys are always present:
+
+  | Kind | Means | Typical cause |
+  |---|---|---|
+  | `timeout` | A blocking socket operation (connect or read) exceeded `--timeout` | Server stall, exhausted pool, overload (Finding 3) |
+  | `connection_error` | Connection refused, reset, or closed without a response | Server down or restarting, dropped keep-alive |
+  | `http_4xx` | Non-200 status below 500 | Wrong fixture or identity (401, 404), throttling (429) |
+  | `http_5xx` | Status 500 or above | 503 is a store the server could not reach or that timed out (retryable); 500 is an unexpected server error |
+  | `client_exception` | Any other client-side exception | Malformed response, bug in the harness |
+
+`--timeout` (seconds, default 30) is the per-socket-operation timeout: it bounds
+each blocking connect or read, not the total request duration. A server that
+sends body bytes slowly enough can therefore complete a response that outlives
+`--timeout` without being counted as a timeout. Lower the value to make a silent
+stall visible quickly instead of waiting 30 s per request. Because each worker
+reuses one keep-alive connection, a timed-out request closes that connection and
+the worker opens a fresh one for the next request.
+
+How to read it: a run with `errors > 0` is not comparable on latency alone. Check
+`errors_by_kind` first. `timeout` or `connection_error` means the server stopped answering
+(look at server logs and Postgres connections); `http_5xx` with `503` in `errors_by_status`
+means the store was unreachable; `500` means a server bug; `http_4xx` usually means the fixture
+or identity is wrong, not the server.
 
 [report.py](../scripts/loadtest/report.py) takes the median of the runs for each latency and
 throughput value, the worst max, and the sum of errors. Medians are used because single runs
-of the container configurations vary.
+of the container configurations vary. `REPORT.md` also has an "Errors by kind" table: the
+five kinds summed across a configuration's runs, plus the HTTP statuses seen. Results that
+predate the breakdown show zeros there, so a zero row on an old run means "not recorded", not
+"verified clean"; use the `errors` column for those.
+
+The harness itself is tested without a server: `python3 scripts/loadtest/test_loadtest.py`
+starts a stub HTTP server that returns 500, 503 and 429, stalls past `--timeout`, closes the
+connection abruptly, and sends garbage, then checks the saved JSON. It needs no Docker and is
+outside the product coverage gate.
 
 ## Findings
 
@@ -495,10 +532,11 @@ of the container configurations vary.
   **Resolution (2026-11-19):** Self-serve harness PR done —
   [project-koku/rbac-mini#4](https://github.com/project-koku/rbac-mini/pull/4) (bridge
   network; no Jira). Re-measure stages still needed for updated numbers.
-* **Record error kinds** in [loadtest.py](../scripts/loadtest/loadtest.py) (status code or exception class), so a stall like
-  Finding 3 can be attributed without inference.
-  **Resolution (2026-11-19):** Tracked in
-  [COST-8624](https://redhat.atlassian.net/browse/COST-8624).
+* ~~**Record error kinds** in [loadtest.py](../scripts/loadtest/loadtest.py) (status code or exception class), so a stall like
+  Finding 3 can be attributed without inference.~~
+  **Done in [COST-8624](https://redhat.atlassian.net/browse/COST-8624):** `errors_by_status`,
+  `errors_by_kind` and `--timeout`; see [Measurement method](#measurement-method). The
+  recorded baseline predates this and was not re-run.
 * **Load generator headroom**: at C100 the client used 0.67 cores in one Python process, and
   two clients at C50 did not push the container past its single-client cap, so the container
   numbers are server-bound. The native rows were not split across clients, so their flat

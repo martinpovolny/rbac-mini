@@ -1348,7 +1348,7 @@ func TestDeleteGroup(t *testing.T) {
 }
 
 // TestGroupMemberManagement: POST adds existing tenant principals, unknown
-// usernames are 400, DELETE removes, platform_default groups are protected.
+// usernames are 404 (upstream parity), DELETE removes, platform_default groups are protected.
 func TestGroupMemberManagement(t *testing.T) {
 	s, header := testServerSeeded(t)
 	uuid := createGroup(t, s, header, "team-members")
@@ -1391,8 +1391,11 @@ func TestGroupMemberManagement(t *testing.T) {
 	if got, _ := members(uuid); len(got) != 1 || got[0] != "test_user" {
 		t.Fatalf("members = %v, want [test_user]", got)
 	}
-	if code, body := postMembers(uuid, http.MethodPost, `{"usernames":["ghost"]}`); code != http.StatusBadRequest || !strings.Contains(body, "not found") {
-		t.Errorf("unknown user: status = %d body %s, want 400 + not found", code, body)
+	if code, body := postMembers(uuid, http.MethodPost, `{"usernames":["ghost"]}`); code != http.StatusNotFound || !strings.Contains(body, "not found") {
+		t.Errorf("unknown user: status = %d body %s, want 404 + not found", code, body)
+	}
+	if code, body := postMembers(uuid, http.MethodDelete, `{"usernames":["ghost"]}`); code != http.StatusNotFound || !strings.Contains(body, "not found") {
+		t.Errorf("remove unknown user: status = %d body %s, want 404 + not found", code, body)
 	}
 	if code, _ := postMembers(uuid, http.MethodDelete, `{"usernames":["test_user"]}`); code != http.StatusOK {
 		t.Errorf("remove: status = %d, want 200", code)

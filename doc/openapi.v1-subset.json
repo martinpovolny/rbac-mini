@@ -103,6 +103,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -289,6 +299,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -399,6 +419,16 @@
           },
           "500": {
             "description": "Unexpected Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
             "content": {
               "application/json": {
                 "schema": {
@@ -528,6 +558,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -579,6 +619,16 @@
           },
           "500": {
             "description": "Unexpected Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
             "content": {
               "application/json": {
                 "schema": {
@@ -670,6 +720,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -736,6 +796,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       },
@@ -786,6 +856,16 @@
           },
           "500": {
             "description": "Unexpected Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
             "content": {
               "application/json": {
                 "schema": {
@@ -868,6 +948,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       },
@@ -935,6 +1025,16 @@
           },
           "500": {
             "description": "Unexpected Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1014,6 +1114,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -1062,6 +1172,16 @@
           },
           "500": {
             "description": "Unexpected Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1168,6 +1288,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -1227,6 +1357,16 @@
           },
           "500": {
             "description": "Unexpected Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1309,6 +1449,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       },
@@ -1361,6 +1511,16 @@
             "description": "Unexpected Error",
             "content": {
               "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
+            "content": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1420,7 +1580,7 @@
             }
           },
           "404": {
-            "description": "Not Found",
+            "description": "Not Found: unknown group, or unknown principal (not a user of this tenant)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1431,6 +1591,16 @@
           },
           "500": {
             "description": "Unexpected Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1556,6 +1726,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       },
@@ -1609,6 +1789,16 @@
           },
           "500": {
             "description": "Unexpected Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1680,8 +1870,28 @@
               }
             }
           },
+          "404": {
+            "description": "Not Found: unknown group (including another tenant's group)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Unexpected Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1741,7 +1951,7 @@
             }
           },
           "404": {
-            "description": "Not Found",
+            "description": "Not Found: unknown group, or unknown role (including another tenant's role)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1752,6 +1962,16 @@
           },
           "500": {
             "description": "Unexpected Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1810,7 +2030,7 @@
             }
           },
           "404": {
-            "description": "Not Found",
+            "description": "Not Found: unknown group, or unknown role (including another tenant's role)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1821,6 +2041,16 @@
           },
           "500": {
             "description": "Unexpected Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: the store is unreachable or timed out (retryable). Unexpected internal errors are 500.",
             "content": {
               "application/json": {
                 "schema": {
