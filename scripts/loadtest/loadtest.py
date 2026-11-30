@@ -16,6 +16,16 @@ Users must already exist (seed them first, e.g. with
 `rbac-go bootstrap --org 100001 --users $(...))`. All users share one
 x-rh-identity shape; only the username varies.
 
+Multi-org mode (COST-8626): --orgs N --users-per-org P [--admin-fraction F]
+[--org-base 100001] replaces --org/--users with N*P identities, one per
+`loaduser-<org_id>-<i>` in org <org-base>+k, each carrying its own org_id and a
+deterministic is_org_admin (the same rules go_fixture.py seeds the database
+with). Each request still picks one identity uniformly at random.
+
+The sequential prime pass (one request per identity) is also a correctness
+sweep: its failures are not in the measured stats but are saved as
+`prime_errors` and warned about on stderr.
+
 Failures are attributed, not just counted: every failed request is recorded by
 HTTP status (errors_by_status) and by kind (errors_by_kind: timeout,
 connection_error, http_4xx, http_5xx, client_exception). `errors` stays the
@@ -38,6 +48,8 @@ import statistics
 import sys
 import time
 import urllib.parse
+
+import go_fixture
 
 
 def identity_header(org_id, username, is_admin=False):
@@ -76,6 +88,13 @@ def expand_users(spec):
         return [spec]
     prefix, lo, hi = m.group(1), int(m.group(2)), int(m.group(3))
     return [f"{prefix}-{i}" for i in range(lo, hi + 1)]
+
+
+def multi_org_headers(orgs, users_per_org, admin_fraction=0.5, org_base=go_fixture.ORG_BASE):
+    """One X-Rh-Identity header per user: orgs x users_per_org, in org-major
+    order, each with its own org_id and the deterministic admin split."""
+    shape = go_fixture.Shape(orgs, 1, users_per_org, admin_fraction, org_base)
+    return [identity_header(oid, name, admin) for _, _, oid, name, admin, _ in go_fixture.identities(shape)]
 
 
 ERROR_KINDS = ("timeout", "connection_error", "http_4xx", "http_5xx", "client_exception")
@@ -158,8 +177,14 @@ def main():
     ap.add_argument("--base-url", required=True)
     ap.add_argument("--api-prefix", default="/api/rbac/v1",
                     help="API path prefix (Django default is /api/v1; operator sets /api/rbac)")
-    ap.add_argument("--org", required=True)
-    ap.add_argument("--users", required=True, help="'alice' or 'user-0..99'")
+    ap.add_argument("--org", help="single-org mode: the org_id for every user")
+    ap.add_argument("--users", help="single-org mode: 'alice' or 'user-0..99'")
+    ap.add_argument("--orgs", type=int, help="multi-org mode: number of orgs (replaces --org/--users)")
+    ap.add_argument("--users-per-org", type=int, default=10, help="multi-org mode: users in each org")
+    ap.add_argument("--admin-fraction", type=float, default=0.5,
+                    help="multi-org mode: fraction of each org's users sent as is_org_admin")
+    ap.add_argument("--org-base", type=int, default=go_fixture.ORG_BASE,
+                    help="multi-org mode: org_id of the first org; org k is org-base + k")
     ap.add_argument("--application", default="cost-management")
     ap.add_argument("--limit", type=int, default=100)
     ap.add_argument("--concurrency", type=int, default=20)
@@ -171,8 +196,14 @@ def main():
     ap.add_argument("--compare", default=None, help="compare against saved JSON result")
     args = ap.parse_args()
 
-    usernames = expand_users(args.users)
-    headers = [identity_header(args.org, u) for u in usernames]
+    if args.orgs is not None:
+        if args.orgs < 1 or args.users_per_org < 1:
+            ap.error("--orgs and --users-per-org must be at least 1")
+        headers = multi_org_headers(args.orgs, args.users_per_org, args.admin_fraction, args.org_base)
+    elif args.org and args.users:
+        headers = [identity_header(args.org, u) for u in expand_users(args.users)]
+    else:
+        ap.error("give --org and --users, or --orgs")
     path = f"{args.api_prefix}/access/?application={args.application}&limit={args.limit}"
 
     def run(total):
@@ -191,16 +222,21 @@ def main():
                 merge_errors(errors, e)
         return lat, errors, time.perf_counter() - t0
 
-    worker(args.base_url, path, headers, range(len(headers)), args.timeout)  # prime: one request per user
+    # prime: one request per identity. Excluded from the stats, but its errors are kept.
+    _, prime_errors = worker(args.base_url, path, headers, range(len(headers)), args.timeout)
+    if error_total(prime_errors):
+        print(f"warning: {error_total(prime_errors)} of {len(headers)} prime requests failed: "
+              f"{prime_errors['by_status'] or prime_errors['by_kind']}", file=sys.stderr)
     run(args.warmup)  # warmup: connections, caches, query plans
     lat, errors, elapsed = run(args.requests)
 
     result = {
         "endpoint": path,
-        "users": len(usernames),
+        "users": len(headers),
         "concurrency": args.concurrency,
         "requests": len(lat),
         "errors": error_total(errors),
+        "prime_errors": error_total(prime_errors),
         "errors_by_status": dict(sorted(errors["by_status"].items())),
         "errors_by_kind": errors["by_kind"],
         "elapsed_s": round(elapsed, 3),

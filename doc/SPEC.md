@@ -215,7 +215,7 @@ Portable type rules (no PG-only DDL):
 | `resource_definitions` | `id INTEGER PK, access_id INTEGER FK, attribute_filter TEXT (JSON), tenant_id INTEGER FK` |
 | `schema_version` | `id INTEGER PK, version INTEGER` — single row stamped by `store.Migrate` with `store.SchemaVersion`; an older binary refuses to run against a newer stamp (forward-only, [OPERATOR-SWAP §7](OPERATOR-SWAP.md#7-upgrade--rollback-note)). Not tenant data. |
 
-Indexes: all `tenant_id` FKs, `permissions(application)`, `principals(username, tenant_id)`.
+Indexes: all `tenant_id` FKs, `permissions(application)`, `principals(username, tenant_id)`, and the access join columns `group_principals(principal_id)`, `policies(group_id)`, `access(role_id)` (schema v2, COST-8626 — without them every request sequential-scans whole tables on multi-tenant databases).
 
 Banned in all queries/migrations (PG-only, all present in the Django codebase):
 `DISTINCT ON`, `RETURNING` (except where abstracted), `SELECT ... FOR UPDATE`,

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# Build (if missing), recreate the rbac-go database, migrate/seed/bootstrap, and start rbac-go.
-# The database is dropped and recreated each time so seed and bootstrap start clean.
+# Build (if missing), recreate the rbac-go database, migrate/seed/fixture, and start rbac-go.
+# The database is dropped and recreated each time so seed and the fixture start clean.
+# Fixture: `rbac-go bootstrap` (one org) by default; with ORG_COUNT>1 or FIXTURE=generated,
+# go_fixture.py seeds ORG_COUNT x GROUPS_PER_ORG x PRINCIPALS_PER_ORG (see env.sh) and the
+# database is ANALYZEd so the planner sees the multi-org statistics before any measurement.
 # Set REBUILD=1 to rebuild the image from the rbac-go checkout.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
@@ -22,7 +25,15 @@ go_run() {
 }
 go_run migrate
 go_run seed
-go_run bootstrap --org "$ORG_ID" --account "$ACCOUNT" --users "$USERS_CSV"
+if [ "$FIXTURE" = generated ]; then
+  python3 "$LOADTEST_DIR/go_fixture.py" sql --orgs "$ORG_COUNT" --groups "$GROUPS_PER_ORG" \
+    --principals "$PRINCIPALS_PER_ORG" --admin-fraction "$ADMIN_FRACTION" --org-base "$ORG_ID" |
+    docker exec -i "$PG_CONTAINER" psql -U postgres -d rbacgo -q -v ON_ERROR_STOP=1
+  docker exec "$PG_CONTAINER" psql -U postgres -d rbacgo -qc "ANALYZE"
+  echo "fixture: $ORG_COUNT orgs x $GROUPS_PER_ORG groups x $PRINCIPALS_PER_ORG principals (admin ${ADMIN_PERCENT}%), ANALYZE done"
+else
+  go_run bootstrap --org "$ORG_ID" --account "$ACCOUNT" --users "$USERS_CSV"
+fi
 
 # Bypass entrypoint.sh: it always migrates before serve. up-go already migrated
 # above; skipping the second migrate lets the process bind :8080 immediately so

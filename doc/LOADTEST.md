@@ -208,6 +208,116 @@ Read it as: Django costs an order of magnitude more in both CPU and memory at th
 request rate. On a 10-core node, the Go path leaves plenty of headroom where the Python
 path would need most of the box and several GiB.
 
+## Stage: multi-org realism
+
+![rbac-go multi-org stage against same-host single-org rows](../scripts/loadtest/results/multi-org/report.svg)
+
+Every stage above uses one org, one group and 100 users. Real koku traffic spans many orgs,
+groups and principals, so this stage seeds a production-like volume of tenants and measures
+the same endpoint against it ([COST-8626](https://redhat.atlassian.net/browse/COST-8626)).
+Full numbers are in [REPORT.md](../scripts/loadtest/results/multi-org/REPORT.md); the fixture
+counts, the isolation check, the query plan and the diagnostic runs are in
+[NOTES.md](../scripts/loadtest/results/multi-org/NOTES.md).
+
+### Method
+
+* **Fixture**: **1000 orgs × 10 groups × 10 principals**, from
+  [go_fixture.py](../scripts/loadtest/go_fixture.py), a deterministic generator of plain
+  `INSERT` statements piped into the `rbacgo` Postgres database after `migrate` and `seed`. It
+  yields 1001 tenants, 10,000 principals, 10,001 groups, 10,001 policies, 1,005 roles, 3,007
+  access rows and 1,000 `resource_definitions` rows. Each principal is in one group; each org
+  has one role bound to all its groups; the grants rotate with the org index so a cross-org
+  leak would be visible. 2% of principals are inactive, and half of each org's principals are
+  org admins, in the database column and in the identity header alike. The database is
+  `ANALYZE`d after seeding, before any measurement.
+* **Load mix**: [loadtest.py](../scripts/loadtest/loadtest.py) `--orgs` mode sends one identity
+  per principal (10,000), each with its own `org_id` and `is_org_admin`; every request picks
+  one uniformly at random. Half of the requests therefore take the plain tenant join and half
+  also take the `admin_default` clause of `access.Query`. Same profile as the baseline:
+  concurrency 20, 5000 requests per run, median of 3 runs.
+* **Same-host comparison**: the earlier stages were recorded on an Apple M1 Max. This stage was
+  recorded on a different machine (Linux x86_64, AMD Ryzen 7 PRO 7840HS, Docker with 6 CPUs),
+  so comparing it with the `baseline` and `go-pool` rows would measure the hardware as much as
+  the data shape. The comparison that carries the conclusion is therefore **same host, same
+  session, same image**: [multi-org-stage.sh](../scripts/loadtest/multi-org-stage.sh) also
+  measures the default single-org fixture and a one-org run of the same generator
+  (`control`), and measures the control again after the multi-org run to rule out drift.
+  The M1 rows stay in the report, labelled cross-host.
+* **Prime pass**: before every run the tool sends one sequential request per identity. For
+  10,000 identities that is about 15 seconds of sequential setup per run. It doubles as a correctness sweep: every
+  identity answered 200 (`prime_errors` is 0 in every run file).
+
+### Result
+
+Same host, median of 3 runs, 5000 requests per run, concurrency 20. Latencies in ms.
+
+| System | runs | rps | mean ms | p50 ms | p95 ms | p99 ms | max ms (worst run) | errors |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **multi-org 1000×10×10** | 3 | **3604** | **5.4** | **5.0** | **10.0** | **13.5** | **35.5** | 0 |
+| control: one org, 10×10 (same generator) | 3 | 8864 | 2.1 | 1.7 | 4.5 | 12.0 | 22.2 | 0 |
+| control re-run after multi-org (drift check) | 3 | 9403 | 2.0 | 1.5 | 4.3 | 11.3 | 16.2 | 0 |
+| single-org default (1 org, 1 group, 100 users) | 3 | 8903 | 2.1 | 1.6 | 4.8 | 11.5 | 24.0 | 0 |
+
+Cross-host context only (Apple M1 Max, Docker Desktop; the rows already shown above):
+
+| System | runs | rps | mean ms | p50 ms | p95 ms | p99 ms | max ms (worst run) | errors |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| rbac-go base, `baseline/go` | 3 | 1029 | 18.9 | 11.6 | 42.0 | 52.5 | 86.8 | 0 |
+| rbac-go go-pool, `go-pool/go` | 3 | 5438 | 3.6 | 3.6 | 4.8 | 5.6 | 16.1 | 0 |
+
+The `Errors by kind` table in REPORT.md is all zeros for every row, so there is nothing to
+attribute: no timeouts, no connection errors, no 4xx or 5xx. A second full run of the same
+script reproduced the picture (multi-org 3832 req/s, control 9136 req/s).
+
+### What the delta means
+
+* **Correct under volume.** 305 identities spread over all 1000 orgs each saw exactly their own
+  org's grants, org admins also saw `cost-management:*:*`, and inactive principals saw nothing
+  ([verify.txt](../scripts/loadtest/results/multi-org/verify.txt)). No cross-org grant
+  appeared.
+* **About 2.5× less throughput and about 3× the median** at this concurrency, against both
+  the single-org default and the one-org control: 3604 vs 8864 req/s, p50 5.0 vs 1.7 ms,
+  p95 10.0 vs 4.5 ms. The control re-run, measured after the multi-org run, matches the first
+  control, so the gap is not drift. The p99 barely moves (13.5 vs 12.0 ms) and nothing
+  stalled: the worst single request was 35.5 ms.
+* **The cause is table scans, not the pool.** `access.Query` joins through
+  `group_principals.principal_id`, `policies.group_id` and `access.role_id`, and none of those
+  columns has an index (see the `Schema` in [store.go](../internal/store/store.go)). With one
+  org those tables hold a dozen rows and the sequential scans are free; with 1000 orgs every
+  request scans all 10,000 memberships, 10,001 policies and 3,007 access rows. Postgres
+  reported 0.31 ms of execution for one user's query on the one-org database and 2.7 ms on the
+  multi-org one
+  ([explain-multi-org.txt](../scripts/loadtest/results/multi-org/explain-multi-org.txt)). As a
+  diagnostic on the scratch database, adding those three indexes brought the multi-org run back
+  to the one-org numbers (8883 req/s, p50 1.7 ms, p95 3.9 ms, p99 11.4 ms; see
+  [NOTES.md](../scripts/loadtest/results/multi-org/NOTES.md)). The recorded `go` runs keep the
+  un-indexed schema — that is the before-picture the stage set out to measure — but the indexes
+  are now part of the schema (`SchemaVersion` 2, added in this same change): the
+  `diag-indexes` runs are the after-evidence. The cost grew with the total row count, not the
+  caller's org size, which is why the fix is indexes and not more CPU.
+* **The default single-org reference measures an empty answer.** Since COST-8231 the default
+  fixture binds only `sources:*:*`, so `application=cost-management` returns `"data": []`. The
+  populated control has the same latency, so the empty answer is not what makes the single-org
+  rows fast, but it is why the control, not the default fixture, is the fair comparison for
+  the volume effect.
+
+### Which capacity claims remain valid
+
+| Claim | Status after this stage |
+|---|---|
+| rbac-go answers correctly and keeps tenants apart at 1000 orgs | **New, holds.** Zero errors, every identity answered 200, sampled isolation check passed |
+| The connection pool removed the tail (Finding 2) | **Holds.** The multi-org runs use the pool and show no errors or stalls. Pool occupancy on this shape was not sampled |
+| No rbac-side cache is needed for on-prem rollout (resolution of 2026-11-19) | **Holds at C20, with a condition.** Multi-org p99 is 13.5 ms with no errors. The Mini-versus-Django ordering is not re-measured here: Django numbers exist only for the M1 host and one org |
+| Throughput numbers (about 5400 req/s container, 12,500 native on the M1; 8.9k here, single-org) | **Holds for the indexed schema.** The recorded multi-org row (3.6k req/s) is the un-indexed before-picture; the diagnostic with the three join-column indexes matches one-org (8.9k req/s). The indexes ship in schema v2 |
+| Footprint and sizing estimate (0.51 CPU ms per request, about 0.5 cores per 1000 req/s) | **Not valid for multi-tenant data.** Postgres does about 9× the query work per request here (0.31 → 2.7 ms planned execution) and the footprint was not re-measured on this shape |
+| Latency at fixed throughput is queueing, container caps near half the native rate (Finding 7) | **Not re-tested.** Single-org, M1-specific |
+| Absolute numbers from the M1 stages | **Host-specific.** The same-host single-org rows here are about 1.6× the M1 `go-pool` throughput, which is hardware, not a code change |
+
+The rows to treat as ceilings for sizing are therefore the single-org ones with the host
+caveat. The recorded multi-org row is the un-indexed before-picture; with the join-column
+indexes now in the schema (v2), the diagnostic says a 1000-org database performs like a
+one-org one.
+
 ## Reproduce
 
 ### Prerequisites
@@ -257,6 +367,24 @@ This rebuilds the rbac-go image from the checkout, runs `RUNS` measurements into
 `results/<STAGE>/`, captures `ENV.txt`, and writes a report that includes the Django and base
 rbac-go rows from `results/baseline/`. The stage name must not be `baseline`. It is recorded
 in `ENV.txt`, so note the commit you measured before committing the results.
+
+### Measure the multi-org stage
+
+```bash
+STAGE=multi-org scripts/loadtest/multi-org-stage.sh
+```
+
+Rebuilds the rbac-go image, then records in one session: the default single-org fixture
+(`single-org`), a one-org run of the generated fixture (`control-1org`), the multi-org fixture
+(`go`; 1000 × 10 × 10 by default, set `MULTI_ORGS`, `GROUPS_PER_ORG`, `PRINCIPALS_PER_ORG`,
+`ADMIN_FRACTION` to change it), and the control again (`order-check`). It runs
+[go_fixture.py](../scripts/loadtest/go_fixture.py) `verify` on a sample of identities and
+fails if any sees another org's grants, writes `ENV.txt`, and renders a report with the
+same-host rows first and the `baseline/go` and `go-pool/go` rows as labelled cross-host
+context. `CONTROL_1ORG=0` skips the control runs. `REPORT_ONLY=1` re-renders the report from
+runs already recorded. Set `INSIGHTS_RBAC_DIR` to an insights-rbac checkout so `ENV.txt`
+names its commit. Expect a few minutes: each multi-org run primes 10,000 identities
+sequentially (about 15 seconds).
 
 ### Measure the footprint
 
@@ -326,10 +454,12 @@ invalidate the numbers.
 | [footprint_report.py](../scripts/loadtest/footprint_report.py) | Writes `FOOTPRINT.md` from the samples and time reports |
 | [up-baseline.sh](../scripts/loadtest/up-baseline.sh) | Postgres and Valkey containers; sets `max_connections` (stops app containers first, because `ALTER SYSTEM` needs a free connection) |
 | [up-django.sh](../scripts/loadtest/up-django.sh) | Django image, migrate, [django_fixture.py](../scripts/loadtest/django_fixture.py), container with `ACCESS_CACHE_ENABLED` set by `on` or `off` |
-| [up-go.sh](../scripts/loadtest/up-go.sh) | rbac-go image; drops and recreates the `rbacgo` database; migrate, seed, bootstrap; container |
+| [up-go.sh](../scripts/loadtest/up-go.sh) | rbac-go image; drops and recreates the `rbacgo` database; migrate, seed, then bootstrap (one org) or the generated multi-org fixture plus `ANALYZE`; container |
+| [multi-org-stage.sh](../scripts/loadtest/multi-org-stage.sh) | The multi-org stage: single-org reference, one-org control, multi-org run, order check, isolation check, report |
+| [go_fixture.py](../scripts/loadtest/go_fixture.py) | Deterministic multi-org SQL generator (`sql`), the identity rules the load generator shares, and the isolation check (`verify`) |
 | [measure.sh](../scripts/loadtest/measure.sh) | Thin wrapper around `measure_config` in [env.sh](../scripts/loadtest/env.sh) |
 | [loadtest.py](../scripts/loadtest/loadtest.py) | The load generator (stdlib only) |
-| [test_loadtest.py](../scripts/loadtest/test_loadtest.py) | Stub-server tests for the error taxonomy and the report breakdown (`python3 scripts/loadtest/test_loadtest.py`) |
+| [test_loadtest.py](../scripts/loadtest/test_loadtest.py) | Stub-server tests for the error taxonomy and the report breakdown, plus the multi-org header mode, the fixture generator (loaded into SQLite with the real schema) and the isolation check (`python3 scripts/loadtest/test_loadtest.py`) |
 | [capture-env.sh](../scripts/loadtest/capture-env.sh) | Writes `ENV.txt`: commits and uncommitted changes, image IDs, server versions, host |
 | [report.py](../scripts/loadtest/report.py) | Writes `REPORT.md` and `report.svg`; `--group STAGE/LABEL=TITLE` reads another stage |
 | [native.sh](../scripts/loadtest/native.sh) | Native reference rows |
@@ -345,7 +475,11 @@ Set these in the environment to override the defaults in [env.sh](../scripts/loa
 | `REQUESTS` | 5000 | Measured requests per run (after a prime pass and 200 warmup requests) |
 | `CONCURRENCY` | 20 | Concurrent threads, each with one keep-alive connection |
 | `USER_COUNT` | 100 | Users `loaduser-0` .. `loaduser-(N-1)` in one group |
-| `ORG_ID`, `ACCOUNT` | `100001`, `1111111` | Tenant the users belong to |
+| `ORG_ID`, `ACCOUNT` | `100001`, `1111111` | Tenant the users belong to; in the generated fixture `ORG_ID` is the first org id |
+| `ORG_COUNT` | 1 | Orgs to seed. `1` keeps the single-org `bootstrap` fixture; above `1` selects the generated fixture |
+| `GROUPS_PER_ORG`, `PRINCIPALS_PER_ORG` | 10, 10 | Groups and principals in each generated org |
+| `ADMIN_FRACTION` | 0.5 | Fraction of each generated org's principals that are org admins (database column and identity header) |
+| `FIXTURE` | `bootstrap` if `ORG_COUNT` is 1, else `generated` | Force a fixture; `generated` with `ORG_COUNT=1` is the control |
 | `PG_MAX_CONNECTIONS` | 300 | Postgres `max_connections` for the baseline database |
 | `PG_PORT`, `VALKEY_PORT`, `DJANGO_PORT`, `GO_PORT` | 15433, 16379, 18092, 18093 | Host ports |
 | `RBAC_GO_DIR`, `INSIGHTS_RBAC_DIR` | derived from the script location | Checkout locations |
@@ -364,7 +498,9 @@ settings. Changing them means a rebuild and a new stage.
 | Postgres | `postgres:18.1` (server 18.1) | container `rbac-baseline-db`, port 15433 | `max_connections = 300` |
 | Valkey | `valkey/valkey:8` (server 8.1.6) | container `rbac-baseline-redis`, port 16379 | Django access cache uses DB 1 |
 
-Host: Apple M1 Max, 10 logical CPUs, macOS (Darwin arm64), Docker server 29.4.0. Each
+Host: Apple M1 Max, 10 logical CPUs, macOS (Darwin arm64), Docker server 29.4.0, for every
+stage except [multi-org](#stage-multi-org-realism), which was recorded on Linux x86_64 (AMD
+Ryzen 7 PRO 7840HS, Docker 29.9.2 with 6 CPUs) together with its own single-org rows. Each
 stage's full record is in its `ENV.txt`, which also lists the tracked files that were
 uncommitted when the stage ran.
 
@@ -383,6 +519,9 @@ with a `cost-management:*:*` grant.
 * rbac-go: `migrate`, `seed`, `bootstrap --org 100001 --account 1111111 --users …`.
 * Django: `migrate`, then [django_fixture.py](../scripts/loadtest/django_fixture.py)
   creates the same tenant, users, group, role and grant.
+
+The multi-org stage replaces this with a generated fixture; see
+[Stage: multi-org realism](#stage-multi-org-realism).
 
 ### Load profile
 
@@ -412,6 +551,9 @@ with no Redis at all.
 * `errors`: the grand total of failed requests (non-200 responses plus client-side
   exceptions). It always equals the sum of `errors_by_kind`, and older result files carry only
   this field.
+* `prime_errors`: failures in the sequential prime pass (one request per identity), which is
+  excluded from the stats above. Only newer result files have it; any non-zero value is also
+  warned about on stderr.
 * `errors_by_status`: failed responses by HTTP status, for example `{"500": 2, "503": 1}`.
   Empty when no failure had a status. A response whose headers arrived but whose
   body read failed keeps its status here while counting as the body-read failure
@@ -547,10 +689,21 @@ outside the product coverage gate.
   Kubernetes request and limit, and that has not been translated yet.
   **Resolution (2026-11-19):** Operator CR fields + defaults from ~20 MiB footprint —
   [COST-8625](https://redhat.atlassian.net/browse/COST-8625) (suggest 50–100 MiB memory request).
-* **More data shapes**: one org, one group, one role here. Real koku traffic spans many orgs,
-  groups and principals.
-  **Resolution (2026-11-19):** Low-priority multi-tenant stress fixture —
-  [COST-8626](https://redhat.atlassian.net/browse/COST-8626).
+* ~~**More data shapes**: one org, one group, one role here. Real koku traffic spans many orgs,
+  groups and principals.~~
+  **Done in [COST-8626](https://redhat.atlassian.net/browse/COST-8626):** 1000 orgs × 10 groups ×
+  10 principals measured against same-host single-org rows; see
+  [Stage: multi-org realism](#stage-multi-org-realism). Correct and isolated; the ~2.5×
+  throughput loss it exposed was fixed by the join-column indexes in the same change
+  (schema v2).
+* ~~**Index the access-query join columns** (follow-up from the multi-org stage): add indexes on
+  `group_principals(principal_id)`, `policies(group_id)` and `access(role_id)`, then re-run
+  [multi-org-stage.sh](../scripts/loadtest/multi-org-stage.sh) as a before/after stage.~~
+  **Done in [COST-8626](https://redhat.atlassian.net/browse/COST-8626) (same change, schema
+  v2):** the three indexes are in the `Schema` in [store.go](../internal/store/store.go); the
+  diagnostic runs recovered the one-org numbers (8883 vs 3604 req/s; see
+  [NOTES.md](../scripts/loadtest/results/multi-org/NOTES.md)). A full re-record of the stage on
+  the indexed schema is optional future work; no Jira.
 * **Django log error** (mitigated in harness): `Role seeding failed`
   (`ValueError: badly formed hexadecimal UUID`) came from empty `SYSTEM_*_ROLE_UUID` env
   vars at container start. [env.sh](../scripts/loadtest/env.sh) now sets the same placeholder
@@ -572,6 +725,7 @@ Per stage, under [scripts/loadtest/results/](../scripts/loadtest/results/):
 | [sweep-c20](../scripts/loadtest/results/sweep-c20/), [sweep-c50](../scripts/loadtest/results/sweep-c50/), [sweep-c100](../scripts/loadtest/results/sweep-c100/) | container at concurrency 20, 50 and 100 |
 | [native-sweep-c20](../scripts/loadtest/results/native-sweep-c20/), [native-sweep-c50](../scripts/loadtest/results/native-sweep-c50/), [native-sweep-c100](../scripts/loadtest/results/native-sweep-c100/) | the same settings as a host process |
 | [concurrency](../scripts/loadtest/results/concurrency/) | the combined sweep report and chart; no runs of its own |
+| [multi-org](../scripts/loadtest/results/multi-org/) | the multi-org stage: `go` (1000 × 10 × 10), same-host `single-org`, `control-1org` and `order-check` runs, [REPORT.md](../scripts/loadtest/results/multi-org/REPORT.md), [NOTES.md](../scripts/loadtest/results/multi-org/NOTES.md), the isolation check, the query plan and the diagnostic index runs |
 | [footprint](../scripts/loadtest/results/footprint/) | the three configurations with CPU/memory sampling, run JSON, time reports and [FOOTPRINT.md](../scripts/loadtest/results/footprint/FOOTPRINT.md) |
 
 Each directory holds:

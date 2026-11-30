@@ -66,8 +66,9 @@ def format_by_status(by_status):
     return ", ".join(f"{status}: {n}" for status, n in sorted(by_status.items())) or "-"
 
 
-def markdown(rows):
-    lines = [
+def markdown(rows, intro=""):
+    lines = [intro.strip("\n"), ""] if intro else []
+    lines += [
         "| System | runs | rps | mean ms | p50 ms | p95 ms | p99 ms | max ms (worst run) | errors |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
@@ -188,6 +189,7 @@ def main():
     ap.add_argument("--group", action="append", metavar="[STAGE/]LABEL=TITLE",
                     help="repeatable; STAGE/ reads another stage's results; default: the baseline configurations")
     ap.add_argument("--subtitle", default="", help="line under the chart title (run conditions)")
+    ap.add_argument("--intro", default="", help="markdown placed above the tables in REPORT.md (e.g. how to read the rows)")
     ap.add_argument("--svg", help="SVG output path (default: <results-dir>/report.svg)")
     ap.add_argument("--md", help="markdown output path (default: <results-dir>/REPORT.md)")
     args = ap.parse_args()
@@ -207,7 +209,7 @@ def main():
     if not rows:
         sys.exit(f"no results found in {args.results_dir}")
 
-    md = markdown(rows)
+    md = markdown(rows, args.intro)
     svg = chart(rows, args.subtitle)
     md_path = args.md or os.path.join(args.results_dir, "REPORT.md")
     svg_path = args.svg or os.path.join(args.results_dir, "report.svg")

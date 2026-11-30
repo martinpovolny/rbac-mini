@@ -43,7 +43,10 @@ func NewUUID() string {
 // SchemaVersion is the schema revision this binary understands. Bump it with
 // every schema change; Migrate refuses to run against a database stamped with
 // a higher version (forward-only, see OPERATOR-SWAP §7).
-const SchemaVersion = 1
+// v2: access join-column indexes — group_principals(principal_id),
+// policies(group_id), access(role_id) — whose absence cost about 2.5x
+// throughput on multi-tenant databases (COST-8626 multi-org stage).
+const SchemaVersion = 2
 
 // schemaVersionTable is the single-row version stamp. It is part of Schema,
 // but Migrate also creates it first so the version can be read before any
@@ -157,6 +160,9 @@ CREATE INDEX IF NOT EXISTS idx_roles_tenant ON roles(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_permissions_app ON permissions(application);
 CREATE INDEX IF NOT EXISTS idx_access_tenant ON access(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_resdef_access ON resource_definitions(access_id);
+CREATE INDEX IF NOT EXISTS idx_group_principals_principal ON group_principals(principal_id);
+CREATE INDEX IF NOT EXISTS idx_policies_group ON policies(group_id);
+CREATE INDEX IF NOT EXISTS idx_access_role ON access(role_id);
 `
 
 // Driver names.

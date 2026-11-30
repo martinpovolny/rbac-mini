@@ -1,0 +1,23 @@
+{
+  "endpoint": "/api/rbac/v1/access/?application=cost-management&limit=100",
+  "users": 10000,
+  "concurrency": 20,
+  "requests": 5000,
+  "errors": 0,
+  "prime_errors": 0,
+  "errors_by_status": {},
+  "errors_by_kind": {
+    "timeout": 0,
+    "connection_error": 0,
+    "http_4xx": 0,
+    "http_5xx": 0,
+    "client_exception": 0
+  },
+  "elapsed_s": 1.387,
+  "rps": 3604.2,
+  "mean_ms": 5.381,
+  "p50_ms": 5.032,
+  "p95_ms": 10.23,
+  "p99_ms": 13.902,
+  "max_ms": 26.324
+}

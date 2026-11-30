@@ -141,7 +141,7 @@ so do not roll back to one and expect protection.
 **Guard behavior**
 
 * `store.Migrate` stamps a single-row `schema_version` table with the
-  binary's `store.SchemaVersion` (currently `1`; bumped with every schema
+  binary's `store.SchemaVersion` (currently `2`; bumped with every schema
   change). Stamping is idempotent.
 * Before applying any DDL, `Migrate` reads the stamp. If it is **newer** than
   the binary's `SchemaVersion`, it returns an error and changes nothing (the

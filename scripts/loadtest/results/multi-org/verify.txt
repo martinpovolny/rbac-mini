@@ -1,0 +1,1 @@
+ok: 305 sampled identities across 1000 orgs saw exactly their own org's grants (admins +cost-management:*:*, inactive principals empty)

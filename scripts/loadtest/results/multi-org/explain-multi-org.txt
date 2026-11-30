@@ -1,0 +1,102 @@
+-- EXPLAIN (ANALYZE, BUFFERS) of the access.Query join (non-admin, application filter) for loaduser-100500-2,
+-- on the multi-org fixture (1000 orgs x 10 x 10), after ANALYZE; 5th execution. Schema exactly as migrated (no extra indexes).
+                                                                                                                QUERY PLAN                                                                                                                 
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Unique  (cost=624.53..624.55 rows=3 width=103) (actual time=2.487..2.493 rows=3.00 loops=1)
+   Buffers: shared hit=253
+   InitPlan 1
+     ->  Seq Scan on tenants  (cost=0.00..21.51 rows=1 width=8) (actual time=0.003..0.056 rows=1.00 loops=1)
+           Filter: (tenant_name = 'public'::text)
+           Rows Removed by Filter: 1000
+           Buffers: shared hit=9
+   ->  Sort  (cost=603.01..603.02 rows=3 width=103) (actual time=2.487..2.491 rows=3.00 loops=1)
+         Sort Key: p.permission, rd.attribute_filter
+         Sort Method: quicksort  Memory: 25kB
+         Buffers: shared hit=253
+         ->  Nested Loop Left Join  (cost=540.55..602.99 rows=3 width=103) (actual time=2.337..2.465 rows=3.00 loops=1)
+               Buffers: shared hit=250
+               ->  Nested Loop  (cost=540.28..602.00 rows=3 width=41) (actual time=2.329..2.456 rows=3.00 loops=1)
+                     Buffers: shared hit=243
+                     ->  Hash Join  (cost=540.14..601.52 rows=3 width=12) (actual time=2.323..2.447 rows=3.00 loops=1)
+                           Hash Cond: (a.role_id = r.id)
+                           Buffers: shared hit=237
+                           ->  Seq Scan on access a  (cost=0.00..50.07 rows=3007 width=16) (actual time=0.003..0.115 rows=3007.00 loops=1)
+                                 Buffers: shared hit=20
+                           ->  Hash  (cost=540.13..540.13 rows=1 width=12) (actual time=2.195..2.199 rows=1.00 loops=1)
+                                 Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                                 Buffers: shared hit=217
+                                 ->  Nested Loop  (cost=268.53..540.13 rows=1 width=12) (actual time=1.608..2.197 rows=1.00 loops=1)
+                                       Buffers: shared hit=217
+                                       ->  Nested Loop  (cost=268.26..539.82 rows=1 width=4) (actual time=1.597..2.186 rows=1.00 loops=1)
+                                             Buffers: shared hit=214
+                                             ->  Hash Join  (cost=267.97..539.50 rows=1 width=8) (actual time=1.585..2.173 rows=1.00 loops=1)
+                                                   Hash Cond: (pol.group_id = g.id)
+                                                   Buffers: shared hit=211
+                                                   ->  Seq Scan on policies pol  (cost=0.00..234.01 rows=10001 width=12) (actual time=0.003..0.623 rows=10001.00 loops=1)
+                                                         Buffers: shared hit=134
+                                                   ->  Hash  (cost=267.96..267.96 rows=1 width=8) (actual time=1.030..1.033 rows=1.00 loops=1)
+                                                         Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                                                         Buffers: shared hit=77
+                                                         ->  Nested Loop  (cost=22.62..267.96 rows=1 width=8) (actual time=0.590..1.031 rows=1.00 loops=1)
+                                                               Buffers: shared hit=77
+                                                               ->  Nested Loop  (cost=8.59..187.88 rows=1 width=12) (actual time=0.479..0.917 rows=1.00 loops=1)
+                                                                     Join Filter: (t.id = pr.tenant_id)
+                                                                     Buffers: shared hit=51
+                                                                     ->  Hash Right Join  (cost=8.32..179.58 rows=1 width=8) (actual time=0.466..0.904 rows=1.00 loops=1)
+                                                                           Hash Cond: (gp.principal_id = pr.id)
+                                                                           Buffers: shared hit=48
+                                                                           ->  Seq Scan on group_principals gp  (cost=0.00..145.00 rows=10000 width=8) (actual time=0.004..0.425 rows=10000.00 loops=1)
+                                                                                 Buffers: shared hit=45
+                                                                           ->  Hash  (cost=8.30..8.30 rows=1 width=12) (actual time=0.034..0.034 rows=1.00 loops=1)
+                                                                                 Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                                                                                 Buffers: shared hit=3
+                                                                                 ->  Index Scan using principals_username_tenant_id_key on principals pr  (cost=0.29..8.30 rows=1 width=12) (actual time=0.031..0.031 rows=1.00 loops=1)
+                                                                                       Index Cond: (username = 'loaduser-100500-2'::text)
+                                                                                       Filter: (is_active = 1)
+                                                                                       Index Searches: 1
+                                                                                       Buffers: shared hit=3
+                                                                     ->  Index Scan using tenants_org_id_key on tenants t  (cost=0.28..8.29 rows=1 width=8) (actual time=0.012..0.012 rows=1.00 loops=1)
+                                                                           Index Cond: (org_id = '100500'::text)
+                                                                           Index Searches: 1
+                                                                           Buffers: shared hit=3
+                                                               ->  Bitmap Heap Scan on groups g  (cost=14.03..80.07 rows=1 width=20) (actual time=0.110..0.112 rows=1.00 loops=1)
+                                                                     Recheck Cond: ((id = gp.group_id) OR ((tenant_id = t.id) OR (tenant_id = (InitPlan 1).col1)))
+                                                                     Filter: (((id = gp.group_id) AND (tenant_id = t.id)) OR ((platform_default = 1) AND (admin_default = 0) AND ((tenant_id = t.id) OR (tenant_id = (InitPlan 1).col1))))
+                                                                     Rows Removed by Filter: 10
+                                                                     Heap Blocks: exact=2
+                                                                     Buffers: shared hit=26
+                                                                     ->  BitmapOr  (cost=14.03..14.03 rows=21 width=0) (actual time=0.097..0.098 rows=0.00 loops=1)
+                                                                           Buffers: shared hit=24
+                                                                           ->  Bitmap Index Scan on groups_pkey  (cost=0.00..0.30 rows=1 width=0) (actual time=0.019..0.019 rows=1.00 loops=1)
+                                                                                 Index Cond: (id = gp.group_id)
+                                                                                 Index Searches: 1
+                                                                                 Buffers: shared hit=5
+                                                                           ->  Bitmap Index Scan on idx_groups_tenant  (cost=0.00..8.72 rows=20 width=0) (actual time=0.018..0.019 rows=11.00 loops=1)
+                                                                                 Index Cond: (tenant_id = ANY (ARRAY[t.id, (InitPlan 1).col1]))
+                                                                                 Index Searches: 2
+                                                                                 Buffers: shared hit=10
+                                             ->  Index Only Scan using policy_roles_pkey on policy_roles prl  (cost=0.29..0.31 rows=1 width=8) (actual time=0.011..0.011 rows=1.00 loops=1)
+                                                   Index Cond: (policy_id = pol.id)
+                                                   Heap Fetches: 0
+                                                   Index Searches: 1
+                                                   Buffers: shared hit=3
+                                       ->  Index Only Scan using roles_pkey on roles r  (cost=0.28..0.31 rows=1 width=8) (actual time=0.009..0.009 rows=1.00 loops=1)
+                                             Index Cond: (id = prl.role_id)
+                                             Heap Fetches: 1
+                                             Index Searches: 1
+                                             Buffers: shared hit=3
+                     ->  Index Scan using permissions_pkey on permissions p  (cost=0.14..0.16 rows=1 width=41) (actual time=0.002..0.002 rows=1.00 loops=3)
+                           Index Cond: (id = a.permission_id)
+                           Filter: (application = 'cost-management'::text)
+                           Index Searches: 3
+                           Buffers: shared hit=6
+               ->  Index Scan using idx_resdef_access on resource_definitions rd  (cost=0.28..0.32 rows=1 width=74) (actual time=0.003..0.003 rows=0.33 loops=3)
+                     Index Cond: (access_id = a.id)
+                     Index Searches: 3
+                     Buffers: shared hit=7
+ Planning:
+   Buffers: shared hit=860
+ Planning Time: 2.909 ms
+ Execution Time: 2.664 ms
+(96 rows)
+

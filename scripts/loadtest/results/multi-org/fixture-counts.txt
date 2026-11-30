@@ -1,0 +1,13 @@
+rows after seeding (database rbacgo):
+  tenants                1001
+  principals             10000
+  groups                 10001
+  group_principals       10000
+  policies               10001
+  policy_roles           10002
+  roles                  1005
+  permissions            24
+  access                 3007
+  resource_definitions   1000
+inactive principals: 200
+org admins:          5000
