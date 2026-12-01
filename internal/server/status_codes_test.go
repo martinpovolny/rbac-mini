@@ -39,7 +39,7 @@ func errorsEnvelope(t *testing.T, body []byte) (detail, status string) {
 func TestStoreUnavailableIs503(t *testing.T) {
 	db := testdb.Open(t)
 	s := New(db)
-	header := mint(t, "100001", "test_user", false)
+	header := mint(t, "100001", "test_user", true)
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestStoreUnavailableIs503(t *testing.T) {
 func TestUnexpectedErrorIs500(t *testing.T) {
 	db := testdb.Open(t)
 	s := New(db)
-	header := mint(t, "100001", "test_user", false)
+	header := mint(t, "100001", "test_user", true)
 	if _, err := db.Exec(`ALTER TABLE tenants RENAME TO tenants_gone`); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestUnexpectedErrorIs500(t *testing.T) {
 func TestPermissionOptionsStoreErrorIsNot400(t *testing.T) {
 	db := testdb.Open(t)
 	s := New(db)
-	header := mint(t, "100001", "test_user", false)
+	header := mint(t, "100001", "test_user", true)
 	if _, err := db.Exec(`ALTER TABLE permissions RENAME TO permissions_gone`); err != nil {
 		t.Fatal(err)
 	}

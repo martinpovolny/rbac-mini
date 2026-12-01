@@ -133,6 +133,7 @@ retryable store problem from a bug. Body is always the v1 envelope
 |---|---|
 | `400` | Invalid query/body, bad enum, duplicate role or group name, unknown permission, protected (system / `platform_default` / `admin_default`) group or role |
 | `401` | Missing or invalid `x-rh-identity` |
+| `403` | Authenticated caller is not an org admin on a mutating request (`POST`/`PUT`/`PATCH`/`DELETE`) — ordinary users and service accounts. Body detail `You do not have permission to perform this action.` Reads are never 403 |
 | `404` | Unknown group, role, or (on group membership writes) principal — **tenant-scoped**: another tenant's UUID/username is indistinguishable from a missing one |
 | `500` | Unexpected internal error (a store query ran and failed): `"unexpected error"` |
 | `503` | Store unreachable or timed out (closed pool, dropped connection, network error, deadline): `"database unreachable"`. Retryable. Same code `ready/` uses |
@@ -293,8 +294,12 @@ empty access (matches bootstrap behavior).
 
 ## 6. Non-Goals / Non-Requirements
 
-No Valkey client, no JWT/BOP/IT-service calls, no write endpoints, no authz
-decision beyond the access-list query, no cross-account flows.
+No Valkey client, no JWT/BOP/IT-service calls, no cross-account flows, no RBAC-on-RBAC
+(delegated `rbac:*` permissions). Authorization is deliberately one rule: every
+mutating request requires an org admin identity (`writeAllowed` in
+`internal/server/server.go`); reads are open to any authenticated caller. The
+gateway authenticates but does not authorize, so this guard is what stops an
+ordinary user from adding themselves to an admin-roled group.
 **Resolution (2026-11-19):** Doc inconsistency — “no write endpoints” is stale
 relative to §1 (principals/roles/groups/permissions CRUD for the on-prem UI).
 Correct when SPEC is next edited; not a feature Jira.
