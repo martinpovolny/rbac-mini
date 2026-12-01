@@ -70,6 +70,7 @@ evidence from that era.
 | `rbacEnv()`: `DATABASE_*`, `PGSSLMODE`, `REDIS_*`, … | keep: `DATABASE_*` + `PGSSLMODE` assemble the DSN ([SPEC.md §5](SPEC.md#5-operator-integration)); Redis/Django vars are accepted no-ops |
 | Liveness/readiness `GET /api/rbac/v1/status/` | unchanged |
 | Port `8080/http`, Service, Envoy `/api/rbac/` route | unchanged |
+| `spec.rbac.api.replicas` (default 1) | same field; each Mini replica holds up to 25 Postgres connections — see [§6 connection budget](#postgres-connection-budget-cost-8622) |
 
 ## 3. Deletions (go backend)
 
@@ -114,6 +115,60 @@ Mini and Django table sets are **disjoint** (Mini: `tenants`, `principals`,
 `groups`, `roles`, …; Django: `api_*` / `management_*`), so a backend flip in
 either direction never deletes or rewrites the other side's data (see
 [§7 "Data on rollback"](#data-on-rollback-backend-flip), COST-8621).
+
+### Postgres connection budget (COST-8622)
+
+Each `rbac-mini serve` process holds **up to 25** Postgres connections
+(`MaxOpenConns = MaxIdleConns = 25`,
+[store.go](../internal/store/store.go); a fixed constant, not an env var or CR
+field). The pool opens lazily and reaches 25 under concurrent `GET /access/`
+load. After load stops, up to 25 idle sessions can remain for up to 5 minutes
+before the pool closes them.
+
+The operator knob is `spec.rbac.api.replicas` (default **1** in every sizing
+profile; `backend: go` has no `rbac-worker`). Ceiling for Mini alone:
+
+```
+mini connections  =  spec.rbac.api.replicas × 25
+```
+
+| `spec.rbac.api.replicas` | Mini ceiling | vs shared `max_connections=100` |
+|---:|---:|---|
+| 1 (default) | 25 | Comfortable (~25% of 100) |
+| 2 | 50 | OK if koku and other pools leave headroom |
+| 3 | 75 | Tight; measured on CRC, see below |
+| 4 | 100 | No headroom for koku, ROS, admin or sync |
+| ≥5 | ≥125 | Exceeds 100 |
+
+**`max_connections` is instance-wide.** On a BYOI Postgres it is shared by
+koku (`costonprem_koku`), ROS, Kruize and Mini (`costonprem_rbac`), not
+reserved for Mini. Postgres also holds back `superuser_reserved_connections`
+(default 3), so ordinary roles get 97 of 100. Budget the sum:
+
+```
+Σ pools of all apps on the instance + Jobs  <  max_connections − superuser_reserved_connections
+```
+
+* **Burst sessions:** `rbac-mini migrate`, `seed` and `sync` Jobs each open a
+  few short-lived sessions. Leave a small reserve (about 5) for them and for
+  `psql`/admin access.
+* **Django backend for comparison:** `backend: django` runs
+  `gunicorn --workers=2 --threads=2` per API replica (`rbacAPIArgs`), so
+  up to 4 persistent connections per replica, plus the Celery `rbac-worker`
+  Deployment. The load test exhausted a 100-connection Postgres at high
+  concurrency, which is why the harness raises it to 300
+  ([LOADTEST.md](LOADTEST.md#findings)). Switching to `backend: go` with the same
+  replica count therefore raises the per-replica ceiling (4 → 25) even
+  though Mini is lighter on CPU and memory.
+* **Do not lower the pool to fit.** At C100 a single Mini replica used 25
+  pooled sessions with 1–5 running a query at a time
+  ([concurrency sweep](LOADTEST.md#concurrency-sweep-where-the-pool-stops-mattering)).
+  If the instance is tight, run fewer replicas or raise `max_connections`
+  (and add a pooler such as PgBouncer if needed); one Mini replica already
+  sustains the measured access load on the hot path.
+* **Lab evidence and tunability recommendation:**
+  [notes/COST-8622-pool-tunability.md](notes/COST-8622-pool-tunability.md).
+  Decision: the pool **stays fixed** (docs-only guidance).
 
 ## 7. Upgrade / rollback note
 

@@ -86,6 +86,23 @@ oc -n cost-byoi exec deploy/<cr>-rbac-api -- \
 # run operator e2e: test/pytest/suites/e2e/test_rbac_access.py
 ```
 
+### Multi-replica connection check (COST-8622)
+
+With `spec.rbac.api.replicas: 3`, drive steady `/access/` load and sample the
+shared Postgres (BYOI namespace shown as `cost-byoi-infra`); 75 was the
+observed peak for `costonprem_rbac` — budget `replicas × 25` as the ceiling
+([budget](OPERATOR-SWAP.md#postgres-connection-budget-cost-8622)):
+
+```bash
+# load: copy scripts/loadtest/{loadtest,go_fixture}.py into a pod (stdin; no tar), then
+python3 /tmp/loadtest.py --base-url http://<cr>-rbac-api:8080 --api-prefix /api/rbac/v1 \
+  --org public --users alice --concurrency 150 --requests 400000
+# sample while it runs
+oc -n cost-byoi-infra exec deploy/postgresql -- psql -U postgres -c \
+  "SELECT client_addr, count(*) FROM pg_stat_activity WHERE datname='costonprem_rbac' GROUP BY 1;"
+oc -n cost-byoi-infra exec deploy/postgresql -- psql -U postgres -c 'SHOW max_connections;'
+```
+
 ## 6. Verify Keycloak sync CronJob
 
 ```bash

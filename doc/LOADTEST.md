@@ -656,10 +656,15 @@ outside the product coverage gate.
   enough for this workload. Arithmetic vs operator defaults (2026-11-18): default **1**
   RBAC API replica → ≤25 conns; go backend has no worker; at ≥4 replicas Mini alone can
   fill a shared Postgres with default `max_connections=100` (instance-wide, shared with
-  koku). Still no live multi-replica `pg_stat_activity` sample or operator docs warning.
-  **Resolution (2026-11-19):** Tracked in
-  [COST-8622](https://redhat.atlassian.net/browse/COST-8622) (ops sizing / docs + optional
-  CRC multi-replica check).
+  koku).
+  **Resolved in [COST-8622](https://redhat.atlassian.net/browse/COST-8622):** the formula
+  `spec.rbac.api.replicas × 25` and the replica table are in
+  [OPERATOR-SWAP.md](OPERATOR-SWAP.md#postgres-connection-budget-cost-8622). A CRC run with
+  3 `rbac-api` replicas against a shared `max_connections=100` Postgres measured 75
+  `costonprem_rbac` sessions (25 per replica) under `GET /access/` load, 83 client
+  backends instance-wide, no `too many connections` errors
+  ([evidence and pool-tunability recommendation](notes/COST-8622-pool-tunability.md)).
+  The pool stays fixed at 25.
 * **Profile the remaining cost**: the container p50 is 3.5 ms at C20 and the native Postgres
   p50 is 1.4 ms. The query plan and the JSON encoding are the next things to look at, but no
   profile has been taken. The sweep suggests the gap is at least partly the container network
