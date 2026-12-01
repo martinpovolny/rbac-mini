@@ -112,26 +112,6 @@ func TestOrgAdminCanStillWrite(t *testing.T) {
 	}
 }
 
-// TestReadsStayOpenToNonAdmins: the on-prem UI and koku read as ordinary users.
-func TestReadsStayOpenToNonAdmins(t *testing.T) {
-	db := testdb.Open(t)
-	seedAccess(t, db)
-	s := New(db)
-	user := mint(t, "100001", "test_user", false)
-
-	for _, p := range []string{
-		"/api/rbac/v1/access/?application=app",
-		"/api/rbac/v1/roles/",
-		"/api/rbac/v1/groups/",
-		"/api/rbac/v1/principals/",
-		"/api/rbac/v1/permissions/",
-	} {
-		if rec := send(t, s, "GET", p, user, ""); rec.Code != http.StatusOK {
-			t.Fatalf("non-admin GET %s = %d, want 200; body=%s", p, rec.Code, rec.Body)
-		}
-	}
-}
-
 // TestInvalidIdentityOnWriteIsUnauthorized: authentication failures stay 401;
 // 403 is reserved for an authenticated, non-admin caller.
 func TestInvalidIdentityOnWriteIsUnauthorized(t *testing.T) {

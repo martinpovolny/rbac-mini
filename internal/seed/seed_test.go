@@ -644,3 +644,47 @@ func TestSeedDoesNotCreateUnexpectedRoles(t *testing.T) {
 		}
 	}
 }
+
+// TestSeedRBACPermissionsAndRoles: the rbac application's permissions and the
+// two system roles an org admin assigns to delegate RBAC administration or
+// read-only IAM access. Neither role is admin_default or platform_default, so
+// nobody holds them until an admin binds them to a group.
+func TestSeedRBACPermissionsAndRoles(t *testing.T) {
+	db := testdb.Open(t)
+	if err := Seed(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{
+		"rbac:group:read", "rbac:group:write", "rbac:role:read", "rbac:role:write",
+		"rbac:principal:read", "rbac:principal:write", "rbac:permission:read", "rbac:*:*",
+	} {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM permissions WHERE permission=?`, p).Scan(&n); err != nil || n != 1 {
+			t.Errorf("permission %s: count=%d err=%v, want 1", p, n, err)
+		}
+	}
+	want := map[string][]string{
+		"RBAC Administrator":    {"rbac:*:*"},
+		"RBAC Principal Viewer": {"rbac:principal:read"},
+	}
+	for name, perms := range want {
+		var system, adminDefault, platformDefault int
+		if err := db.QueryRow(`SELECT system, admin_default, platform_default FROM roles WHERE name=?`, name).
+			Scan(&system, &adminDefault, &platformDefault); err != nil {
+			t.Fatalf("role %q: %v", name, err)
+		}
+		if system != 1 || adminDefault != 0 || platformDefault != 0 {
+			t.Errorf("role %q system=%d admin_default=%d platform_default=%d, want 1/0/0", name, system, adminDefault, platformDefault)
+		}
+		for _, p := range perms {
+			var n int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM access a JOIN roles r ON r.id=a.role_id
+				JOIN permissions pm ON pm.id=a.permission_id WHERE r.name=? AND pm.permission=?`, name, p).Scan(&n); err != nil || n != 1 {
+				t.Errorf("role %q grant %s: count=%d err=%v, want 1", name, p, n, err)
+			}
+		}
+	}
+	if err := Seed(db); err != nil {
+		t.Fatalf("re-seed must be idempotent: %v", err)
+	}
+}
