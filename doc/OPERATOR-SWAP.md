@@ -170,6 +170,64 @@ reserved for Mini. Postgres also holds back `superuser_reserved_connections`
   [notes/COST-8622-pool-tunability.md](notes/COST-8622-pool-tunability.md).
   Decision: the pool **stays fixed** (docs-only guidance).
 
+### RBAC API resource sizing (COST-8625)
+
+`backend: go` runs Mini in its **own** Deployment, not as a sidecar:
+`RBACAPIDeployment` ([rbac.go](https://github.com/project-koku/koku-service-operator/blob/main/internal/resources/rbac.go))
+→ container `rbac-api`. Its resources used to be the Django-sized sizing-profile
+entry (`250m`/`500m` CPU, `512Mi` request / `1Gi` limit memory) for every
+profile. They are now backend-conditional.
+
+**Footprint basis** ([FOOTPRINT.md](../scripts/loadtest/results/footprint/FOOTPRINT.md),
+[LOADTEST.md Footprint](LOADTEST.md#footprint)),
+no container limits applied during the run:
+
+| | Idle (before) | Peak under load | CPU per request |
+|---|---:|---:|---:|
+| `rbac-go` (`rbac-go-srv`) | 7 MiB | **~20 MiB** | 0.51 ms |
+| `insights-rbac` (Django, 22 gunicorn processes) | | ~2.1 GiB | |
+
+**Defaults for the `rbac-api` container:**
+
+| `spec.rbac.backend` | Memory request / limit | CPU request / limit |
+|---|---|---|
+| `go` | **`64Mi` / `128Mi`** | `250m` / `500m` (unchanged) |
+| `django` or empty | `512Mi` / `1Gi` (unchanged) | `250m` / `500m` (unchanged) |
+
+* **Band and pick:** the target request band is **50–100 MiB** (2.5–5× the
+  ~20 MiB peak). The chosen value is **`64Mi`** (~3× peak, power of two). The
+  `128Mi` limit leaves headroom for Go GC and short bursts; do not set the
+  limit at or near the request.
+* **Same for every profile** (`small`/`medium`/`large`/`xlarge`): Mini's
+  footprint does not depend on the koku sizing tier.
+* **CPU is not lowered.** `0.51` CPU-ms per request means roughly 0.05 core at
+  100 req/s, so `250m` is already generous, but there is no soak evidence to
+  lower it safely.
+* **Caveat:** the footprint run used a single org. The
+  [multi-org stage](LOADTEST.md#stage-multi-org-realism) shows higher query
+  cost with many orgs but did not re-run `footprint.sh`; if you run
+  thousands of orgs, watch memory and raise the override below.
+
+**Override (BYOI or a larger org count):** explicit
+`spec.rbac.api.resources` wins over the defaults for both backends:
+
+```yaml
+apiVersion: service.costmanagement.openshift.io/v1alpha1
+kind: CostManagementServiceConfig
+metadata:
+  name: cost-management
+spec:
+  rbac:
+    backend: go
+    api:
+      resources:
+        requests: {cpu: 100m, memory: 100Mi}
+        limits:   {cpu: 500m, memory: 256Mi}
+```
+
+Setting either `requests` or `limits` replaces the whole default block, so
+set both.
+
 ## 7. Upgrade / rollback note
 
 Tracked in [COST-8620](https://redhat.atlassian.net/browse/COST-8620).

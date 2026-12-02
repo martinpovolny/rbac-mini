@@ -695,11 +695,14 @@ outside the product coverage gate.
   numbers are server-bound. The native rows were not split across clients, so their flat
   12500 req/s may still be a client limit; run the native rows from two clients to check.
   **Resolution (2026-11-19):** Optional measurement only; no Jira (capacity already far above need).
-* **Footprint with limits**: this measured no container CPU or memory limits. The per-process
+* ~~**Footprint with limits**: this measured no container CPU or memory limits. The per-process
   view for Django (22 processes, about 2.1 GiB) vs rbac-go (~20 MiB) is the input for a
-  Kubernetes request and limit, and that has not been translated yet.
-  **Resolution (2026-11-19):** Operator CR fields + defaults from ~20 MiB footprint —
-  [COST-8625](https://redhat.atlassian.net/browse/COST-8625) (suggest 50–100 MiB memory request).
+  Kubernetes request and limit, and that has not been translated yet.~~
+  **Resolved in [COST-8625](https://redhat.atlassian.net/browse/COST-8625):** the operator's
+  `rbac-api` container defaults to a `64Mi` memory request / `128Mi` limit for `backend: go`
+  (from the ~20 MiB peak, in the 50–100 MiB band); Django keeps `512Mi`/`1Gi`;
+  `spec.rbac.api.resources` still overrides. Basis, band and override example:
+  [OPERATOR-SWAP.md](OPERATOR-SWAP.md#rbac-api-resource-sizing-cost-8625).
 * ~~**More data shapes**: one org, one group, one role here. Real koku traffic spans many orgs,
   groups and principals.~~
   **Done in [COST-8626](https://redhat.atlassian.net/browse/COST-8626):** 1000 orgs × 10 groups ×
