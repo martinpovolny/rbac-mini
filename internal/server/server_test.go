@@ -79,7 +79,7 @@ func testServerSeeded(t *testing.T) (*Server, string) {
 	t.Helper()
 	db := testdb.Open(t)
 	seedAccess(t, db)
-	return New(db), mint(t, "100001", "test_user", false)
+	return New(db), mint(t, "100001", "test_user", true)
 }
 
 // TestAccessRequiresIdentity: no x-rh-identity header maps to 401.
@@ -871,7 +871,7 @@ func TestDeleteRole(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	s := New(db)
-	header := mint(t, "100001", "test_user", false)
+	header := mint(t, "100001", "test_user", true)
 	uuid := createRole(t, s, header, "roleDel", "cost-management:aws.account:read")
 
 	req := httptest.NewRequest(http.MethodDelete, "/api/rbac/v1/roles/"+uuid+"/", nil)

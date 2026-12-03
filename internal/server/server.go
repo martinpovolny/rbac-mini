@@ -70,8 +70,31 @@ func New(db *store.DB) *Server {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rec := &codeRecorder{ResponseWriter: w, code: http.StatusOK}
-	s.mux.ServeHTTP(rec, r)
+	if !writeAllowed(r) {
+		writeError(rec, http.StatusForbidden, "You do not have permission to perform this action.")
+	} else {
+		s.mux.ServeHTTP(rec, r)
+	}
 	s.requests.WithLabelValues(endpointName(r.URL.Path), r.Method, strconv.Itoa(rec.code)).Inc()
+}
+
+// writeAllowed is the authorization gate for every mutating v1 request: only
+// org admins may change RBAC data. The gateway authenticates (JWT ->
+// x-rh-identity) but does not authorize, and an ordinary user who could edit
+// groups could add themselves to an admin-roled group. Reads stay open (koku
+// and the UI read as ordinary users). A missing or malformed identity is let
+// through so the handler answers its usual 401; service accounts are never
+// org admins and so are denied writes.
+func writeAllowed(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+	user, err := identity.Parse(r.Header.Get("X-Rh-Identity"))
+	if err != nil {
+		return true
+	}
+	return user.Admin
 }
 
 type codeRecorder struct {

@@ -46,8 +46,8 @@ func seedTwoOrgs(t *testing.T) (*Server, string, string, string, string) {
 		(SELECT id FROM roles WHERE uuid='r-b'))`)
 
 	s := New(db)
-	headerA := mint(t, "100001", "test_user", false)
-	headerB := mint(t, "200002", "other_user", false)
+	headerA := mint(t, "100001", "test_user", true)
+	headerB := mint(t, "200002", "other_user", true)
 	return s, headerA, headerB, "g-b", "r-b"
 }
 
