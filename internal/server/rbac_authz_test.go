@@ -92,8 +92,8 @@ func TestRBACReadRequiresRBACPermission(t *testing.T) {
 			}
 			for _, p := range everything {
 				rec := send(t, s, "GET", p, header, "")
-				if allowed[p] && rec.Code == http.StatusForbidden {
-					t.Errorf("GET %s = 403, want allowed (%s)", p, rec.Body)
+				if allowed[p] && rec.Code != http.StatusOK {
+					t.Errorf("GET %s = %d, want 200; body=%s", p, rec.Code, rec.Body)
 				}
 				if !allowed[p] && rec.Code != http.StatusForbidden {
 					t.Errorf("GET %s = %d, want 403", p, rec.Code)
@@ -127,31 +127,92 @@ func TestRBACWriteNeedsWriteNotRead(t *testing.T) {
 	}
 }
 
+// memberOf reports whether username is a member of group uuid.
+func memberOf(t *testing.T, db *store.DB, groupUUID, username string) bool {
+	t.Helper()
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM group_principals gp
+		JOIN groups g ON g.id=gp.group_id JOIN principals p ON p.id=gp.principal_id
+		WHERE g.uuid=? AND p.username=?`, groupUUID, username).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n == 1
+}
+
 // TestRBACGroupMembershipNeedsPrincipalWrite: changing who is in a group is
 // the escalation path, so group:write alone is not enough (Django parity).
+// Membership must really change for the caller holding both grants and must
+// not change for the caller holding only group:write.
 func TestRBACGroupMembershipNeedsPrincipalWrite(t *testing.T) {
 	db := testdb.Open(t)
 	seedAccess(t, db)
 	grantRBAC(t, db, "groupwriter", false, "rbac:group:write")
 	grantRBAC(t, db, "accessadmin", false, "rbac:group:write", "rbac:principal:write")
+	if _, err := db.Exec(`INSERT INTO principals(uuid, username, is_active, tenant_id) VALUES('pu-newbie','newbie',1,
+		(SELECT id FROM tenants WHERE org_id='100001'))`); err != nil {
+		t.Fatal(err)
+	}
 	s := New(db)
 	gw := mint(t, "100001", "groupwriter", false)
 	aa := mint(t, "100001", "accessadmin", false)
+	const path = "/api/rbac/v1/groups/g-a/principals/"
+	body := `{"usernames":["newbie"]}`
 
-	add := `{"principals":[{"username":"groupwriter"}]}`
-	for _, m := range []string{"POST", "DELETE"} {
-		path := "/api/rbac/v1/groups/g-a/principals/"
-		body := add
-		if m == "DELETE" {
-			path += "?usernames=groupwriter"
-			body = ""
+	// group:write only: refused, membership untouched.
+	if rec := send(t, s, "POST", path, gw, body); rec.Code != http.StatusForbidden {
+		t.Fatalf("group:write only POST = %d, want 403; body=%s", rec.Code, rec.Body)
+	}
+	if memberOf(t, db, "g-a", "newbie") {
+		t.Fatal("forbidden POST still added the member")
+	}
+
+	// group:write + principal:write: added, then removed.
+	if rec := send(t, s, "POST", path, aa, body); rec.Code != http.StatusOK {
+		t.Fatalf("group:write+principal:write POST = %d, want 200; body=%s", rec.Code, rec.Body)
+	}
+	if !memberOf(t, db, "g-a", "newbie") {
+		t.Fatal("authorized POST did not add the member")
+	}
+	if rec := send(t, s, "DELETE", path, gw, body); rec.Code != http.StatusForbidden {
+		t.Fatalf("group:write only DELETE = %d, want 403; body=%s", rec.Code, rec.Body)
+	}
+	if !memberOf(t, db, "g-a", "newbie") {
+		t.Fatal("forbidden DELETE still removed the member")
+	}
+	if rec := send(t, s, "DELETE", path, aa, body); rec.Code != http.StatusOK {
+		t.Fatalf("group:write+principal:write DELETE = %d, want 200; body=%s", rec.Code, rec.Body)
+	}
+	if memberOf(t, db, "g-a", "newbie") {
+		t.Fatal("authorized DELETE did not remove the member")
+	}
+}
+
+// TestRBACMixedScopedAndUnscopedGrant: the same permission held unscoped
+// through one role and scoped through another is still an unconditional
+// grant. access.Query merges both rows into one entry; the scoped row must
+// not mask the unscoped one.
+func TestRBACMixedScopedAndUnscopedGrant(t *testing.T) {
+	db := testdb.Open(t)
+	seedAccess(t, db)
+	grantRBAC(t, db, "mixed", false, "rbac:group:read")
+	tenant := `(SELECT id FROM tenants WHERE org_id='100001')`
+	for _, q := range []string{
+		`INSERT INTO roles(uuid, name, created, modified, tenant_id) VALUES('r-mixed2','role-mixed2','2024-01-01T00:00:00Z','2024-01-01T00:00:00Z',` + tenant + `)`,
+		`INSERT INTO policies(uuid, name, group_id, tenant_id) VALUES('pol-mixed2','pol-mixed2',(SELECT id FROM groups WHERE uuid='g-mixed'),` + tenant + `)`,
+		`INSERT INTO policy_roles(policy_id, role_id) VALUES((SELECT id FROM policies WHERE uuid='pol-mixed2'),(SELECT id FROM roles WHERE uuid='r-mixed2'))`,
+		`INSERT INTO access(role_id, permission_id, tenant_id) VALUES((SELECT id FROM roles WHERE uuid='r-mixed2'),(SELECT id FROM permissions WHERE permission='rbac:group:read'),` + tenant + `)`,
+		`INSERT INTO resource_definitions(access_id, attribute_filter, tenant_id) VALUES(
+			(SELECT a.id FROM access a WHERE a.role_id=(SELECT id FROM roles WHERE uuid='r-mixed2')),
+			'{"key":"rbac.group","operation":"equal","value":"x"}',` + tenant + `)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%q: %v", q, err)
 		}
-		if rec := send(t, s, m, path, gw, body); rec.Code != http.StatusForbidden {
-			t.Errorf("group:write only %s principals = %d, want 403", m, rec.Code)
-		}
-		if rec := send(t, s, m, path, aa, body); rec.Code == http.StatusForbidden {
-			t.Errorf("group:write+principal:write %s principals = 403, want allowed", m)
-		}
+	}
+	s := New(db)
+	header := mint(t, "100001", "mixed", false)
+	if rec := send(t, s, "GET", "/api/rbac/v1/groups/", header, ""); rec.Code != http.StatusOK {
+		t.Fatalf("unscoped+scoped rbac:group:read GET /groups/ = %d, want 200; body=%s", rec.Code, rec.Body)
 	}
 }
 

@@ -18,6 +18,13 @@ type ResourceDefinition struct {
 type Entry struct {
 	Permission          string               `json:"permission"`
 	ResourceDefinitions []ResourceDefinition `json:"resourceDefinitions"`
+	// Unconditional is true when at least one role grants this permission
+	// without resource definitions. Query merges every row of a permission
+	// into one entry, so a scoped grant from another role makes
+	// ResourceDefinitions non-empty even though the permission is also held
+	// unscoped; callers that only need "is it held unconditionally" (the
+	// RBAC-on-RBAC check) read this instead. Not part of the API response.
+	Unconditional bool `json:"-"`
 }
 
 // Query returns the access list for username in orgID filtered to the given
@@ -87,6 +94,9 @@ ORDER BY p.permission`
 			e = &Entry{Permission: perm, ResourceDefinitions: []ResourceDefinition{}}
 			byPerm[perm] = e
 			order = append(order, perm)
+		}
+		if !raw.Valid || raw.String == "" || raw.String == "{}" {
+			e.Unconditional = true
 		}
 		if raw.Valid && raw.String != "" && raw.String != "{}" {
 			var af map[string]any

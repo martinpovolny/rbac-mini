@@ -32,8 +32,10 @@ type rbacGrant struct{ resource, verb string }
 //   - changing group membership (POST/DELETE .../groups/{uuid}/principals/)
 //     additionally needs rbac:principal:write;
 //   - anything else that mutates is org-admin only;
-//   - a grant carrying resourceDefinitions is ignored: rbac-mini cannot scope
-//     RBAC resources, so a scoped grant must not widen into an unscoped one.
+//   - only unconditional grants count: rbac-mini cannot scope RBAC resources,
+//     so a grant carrying resourceDefinitions never widens into an unscoped
+//     one. The same permission also held unscoped through another role still
+//     counts (access.Entry.Unconditional).
 //
 // A missing or malformed identity is let through so the handler answers its
 // usual 401. A failing access lookup is returned as an error and must be
@@ -110,7 +112,7 @@ func requiredGrants(r *http.Request, safe bool) (need []rbacGrant, open bool) {
 // matching g, honouring "*" for resource and verb.
 func hasGrant(entries []access.Entry, g rbacGrant) bool {
 	for _, e := range entries {
-		if len(e.ResourceDefinitions) != 0 {
+		if !e.Unconditional {
 			continue
 		}
 		parts := strings.Split(e.Permission, ":")
