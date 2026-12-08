@@ -105,3 +105,52 @@ silently ignore tenant scope; commit secrets or personal machine paths.
 
 **Always:** fix root causes; run the relevant `make test-*` / `make test-cover`
 checks before claiming done; prefer portable SQL and tenant-safe queries.
+
+## PR review checklist
+
+### Jira branch and PR naming
+
+When opening or updating a PR for a Jira ticket:
+
+| Item | Format |
+|------|--------|
+| Branch | `cost-####-short-kebab-slug` |
+| PR title | `[COST-####] Short English description` |
+
+Put the Jira key at the **start** of the title, not at the end.
+
+### Coverage analysis
+
+Before submitting or updating any PR, run coverage on the packages touched
+by the change and look for 0% functions in the diff area:
+
+```bash
+go test ./internal/resources/... -coverprofile /tmp/cover.out
+go tool cover -func /tmp/cover.out
+```
+
+Adjust the package path to whatever the PR touches. If a builder/constructor
+is at 0% but the pattern for testing it already exists in the same test file,
+close the gap before pushing.
+
+### LSP call hierarchy checks
+
+Use the LSP tool (gopls) to trace call graphs on every new or modified
+function:
+
+- **Blast radius** — `incomingCalls` on any changed function to find all
+  callers. Every caller is potentially affected and needs review.
+- **Data flow tracing** — `outgoingCalls` from entry points on
+  security-sensitive paths (CR spec fields that reach shell scripts, DB
+  queries, env vars).
+- **Dead code** — `incomingCalls` on every new function. Zero callers =
+  dead code or forgotten wiring.
+- **Coverage gap diagnosis** — `incomingCalls` to find which builder/caller
+  to test, `outgoingCalls` to understand what setup the test needs.
+
+### Static analysis
+
+```bash
+golangci-lint run ./...
+govulncheck ./...
+```
