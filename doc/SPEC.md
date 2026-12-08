@@ -133,7 +133,7 @@ retryable store problem from a bug. Body is always the v1 envelope
 |---|---|
 | `400` | Invalid query/body, bad enum, duplicate role or group name, unknown permission, protected (system / `platform_default` / `admin_default`) group or role |
 | `401` | Missing or invalid `x-rh-identity` |
-| `403` | Authenticated caller is not an org admin on a mutating request (`POST`/`PUT`/`PATCH`/`DELETE`) — ordinary users and service accounts. Body detail `You do not have permission to perform this action.` Reads are never 403 |
+| `403` | Authenticated caller lacks the `rbac:<resource>:<verb>` grant the request needs (§6.1). Body detail `You do not have permission to perform this action.` Never returned by `/access/`, `/status/`, `/ready/` |
 | `404` | Unknown group, role, or (on group membership writes) principal — **tenant-scoped**: another tenant's UUID/username is indistinguishable from a missing one |
 | `500` | Unexpected internal error (a store query ran and failed): `"unexpected error"` |
 | `503` | Store unreachable or timed out (closed pool, dropped connection, network error, deadline): `"database unreachable"`. Retryable. Same code `ready/` uses |
@@ -294,15 +294,57 @@ empty access (matches bootstrap behavior).
 
 ## 6. Non-Goals / Non-Requirements
 
-No Valkey client, no JWT/BOP/IT-service calls, no cross-account flows, no RBAC-on-RBAC
-(delegated `rbac:*` permissions). Authorization is deliberately one rule: every
-mutating request requires an org admin identity (`writeAllowed` in
-`internal/server/server.go`); reads are open to any authenticated caller. The
-gateway authenticates but does not authorize, so this guard is what stops an
-ordinary user from adding themselves to an admin-roled group.
+No Valkey client, no JWT/BOP/IT-service calls, no cross-account flows, no
+resource-scoped RBAC grants. Authorization is the RBAC-on-RBAC subset in §6.1.
 **Resolution (2026-11-19):** Doc inconsistency — “no write endpoints” is stale
 relative to §1 (principals/roles/groups/permissions CRUD for the on-prem UI).
 Correct when SPEC is next edited; not a feature Jira.
+
+### 6.1 Authorization (RBAC-on-RBAC subset)
+
+The gateway authenticates (JWT → `x-rh-identity`) but does not authorize, so
+rbac-mini gates its own API (`authorize` in `internal/server/authz.go`),
+mirroring upstream's `*AccessPermission` classes:
+
+| Request | Allowed when |
+|---|---|
+| any request, org admin | always |
+| `GET /access/`, `/status/`, `/ready/`, `/metrics/` | any authenticated caller (koku reads `/access/` as the end user) |
+| `GET /roles/?system=true` (the list only; detail and `…/access/` ignore the parameter, so it opens nothing there) | any authenticated caller (upstream parity) |
+| `GET` roles / groups (incl. `…/principals/`, `…/roles/`) / principals / permissions | `rbac:role:read` / `rbac:group:read` / `rbac:principal:read` / `rbac:permission:read` |
+| `POST/PUT/PATCH/DELETE` roles / groups | `rbac:role:write` / `rbac:group:write` |
+| `POST/DELETE /groups/{uuid}/principals/` | `rbac:group:write` **and** `rbac:principal:write` (membership is the escalation path) |
+| any other mutating request | org admin only |
+
+`*` is accepted for resource and verb (`rbac:*:*`, `rbac:group:*`,
+`rbac:*:read`). Read does not imply write and write does not imply read.
+Grants come from the caller's own access list (same query as `/access/`,
+inactive principals get none). Only unconditional grants count: a grant that
+carries `resourceDefinitions` is ignored, because rbac-mini cannot scope RBAC
+resources and a scoped grant must fail closed instead of widening to unscoped.
+The same permission also held unscoped through another role still counts.
+An unreadable access list answers 5xx, never allowed. Missing or invalid
+identity still answers 401.
+
+Delegation: custom roles cannot carry `rbac:*` permissions
+(`ROLE_CREATE_ALLOW_LIST`), so seed ships two system roles an org admin binds
+to a group: **RBAC Administrator** (`rbac:*:*`) and **RBAC Principal Viewer**
+(`rbac:principal:read`). Neither is `admin_default` or `platform_default`, so
+by default only org admins can read or change RBAC data (ordinary users still
+get their own `/access/`). Upstream's platform-default `rbac:principal:read`
+is deliberately not seeded.
+
+Operator test fixtures: the operator's gateway suite
+(`suites/auth/test_rbac_gateway.py`, bootstrap in `rbac_bootstrap_scripts.py`)
+creates an "IAM reader" with a single `rbac:group:read` when it exists and
+otherwise `rbac:principal:read`, and relies on Django's platform-default group
+for the principal list. Mini has no such default, and the grants are
+independent: `rbac:group:read` opens group reads only, while
+`GET /principals/` needs `rbac:principal:read`. A fixture adapted to Mini must
+grant both (bind **RBAC Principal Viewer** next to the group-read role), or
+assert 403 for the principal list. The expectations that already match: a
+user with no rbac grant gets 403 on `GET /groups/`, and a read-only reader gets
+403 on `POST /groups/`.
 
 ## 7. Acceptance
 

@@ -50,6 +50,8 @@ evidence from that era.
    | Cost Price List Administrator | packaged | [COST-8619](https://redhat.atlassian.net/browse/COST-8619) |
    | Cost Price List Viewer | packaged | [COST-8619](https://redhat.atlassian.net/browse/COST-8619) |
    | Cost OpenShift Viewer | packaged | `cost-management:openshift.cluster:*` — [COST-8184](https://redhat.atlassian.net/browse/COST-8184) |
+   | RBAC Administrator | packaged | `rbac:*:*`; delegates RBAC administration ([SPEC §6.1](SPEC.md)). Not in Django's seed |
+   | RBAC Principal Viewer | packaged | `rbac:principal:read`; lets a group list users. Not in Django's seed |
    | Default admin access (group) | `admin_default` | links the two admin_default roles only |
 
    **Intentionally omitted:** Cost Cloud Viewer (cloud ingest is largely
@@ -301,7 +303,12 @@ by construction.
   assignments) does not carry into Mini. Mini starts from seeded defaults +
   Keycloak-synced principals. Org admins are unaffected (admin defaults are
   seeded on both sides); non-admin users whose access came from custom Django
-  groups need that config re-created while on Mini.
+  groups need that config re-created while on Mini. That includes delegated
+  RBAC administration: Mini gates `/api/rbac/v1/` roles, groups, principals
+  and permissions on `rbac:<resource>:<verb>` grants ([SPEC §6.1](SPEC.md)),
+  and Django's platform-default `rbac:principal:read` is not seeded, so after
+  the flip only org admins can use those endpoints until an admin binds
+  **RBAC Administrator** / **RBAC Principal Viewer** to a group.
 
 ## 8. Verification
 

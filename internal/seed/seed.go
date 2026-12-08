@@ -51,6 +51,21 @@ var packagedRoles = []struct {
 			"cost-management:settings:read",
 		},
 	},
+	// Delegated RBAC administration (see SPEC "Authorization"). Not
+	// admin_default or platform_default: nobody holds these until an org admin
+	// binds them to a group.
+	{
+		name:        "RBAC Administrator",
+		displayName: "RBAC Administrator",
+		description: "Perform any available operation on RBAC roles, groups and principals.",
+		permissions: []string{"rbac:*:*"},
+	},
+	{
+		name:        "RBAC Principal Viewer",
+		displayName: "RBAC Principal Viewer",
+		description: "Read the list of users in the organization.",
+		permissions: []string{"rbac:principal:read"},
+	},
 	{
 		name:        "Cost OpenShift Viewer",
 		displayName: "Cost OpenShift viewer",
@@ -83,6 +98,13 @@ var permissionCatalog = map[string]map[string][]string{
 		"cost_model":              {"*", "read", "write"},
 		"settings":                {"*", "read", "write"},
 		"*":                       {"*"},
+	},
+	"rbac": {
+		"group":      {"*", "read", "write"},
+		"role":       {"*", "read", "write"},
+		"principal":  {"*", "read", "write"},
+		"permission": {"*", "read"},
+		"*":          {"*"},
 	},
 	"sources": {
 		"*": {"*"},

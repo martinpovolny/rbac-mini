@@ -1736,6 +1736,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Caller lacks the required rbac read permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error403"
+                }
+              }
+            }
           }
         }
       },
