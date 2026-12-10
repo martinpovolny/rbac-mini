@@ -53,7 +53,7 @@ func TestSyncUpsertsAndPrunes(t *testing.T) {
 	err := Sync(db, Config{
 		BaseURL: srv.URL, Realm: "onprem",
 		ClientID: "rbac-keycloak-sync", ClientSecret: "s3cret",
-		OrgID: "100001", Group: "CI Test Admin", PruneOrphans: true,
+		OrgID: "100001", Group: "Cost Management reporting service accounts", PruneOrphans: true,
 	})
 	if err != nil {
 		t.Fatalf("first Sync returned error: %v", err)
@@ -91,7 +91,7 @@ func TestSyncUpsertsAndPrunes(t *testing.T) {
 		JOIN group_principals gp ON gp.principal_id = pr.id
 		JOIN groups g ON g.id = gp.group_id
 		JOIN tenants t ON t.id = pr.tenant_id AND t.id = g.tenant_id
-		WHERE t.org_id='100001' AND pr.username='bob' AND g.name='CI Test Admin'`).Scan(&bobInGroup); err != nil {
+		WHERE t.org_id='100001' AND pr.username='bob' AND g.name='Cost Management reporting service accounts'`).Scan(&bobInGroup); err != nil {
 		t.Fatalf("bob membership: %v", err)
 	}
 	if bobInGroup != 1 {
@@ -183,7 +183,7 @@ func TestSyncPersistsProfilesAndKeepsDisabled(t *testing.T) {
 	cfg := Config{
 		BaseURL: srv.URL, Realm: "onprem",
 		ClientID: "rbac-keycloak-sync", ClientSecret: "s3cret",
-		OrgID: "100001", Group: "CI Test Admin", PruneOrphans: true,
+		OrgID: "100001", Group: "Cost Management reporting service accounts", PruneOrphans: true,
 	}
 	if err := Sync(db, cfg); err != nil {
 		t.Fatalf("Sync: %v", err)
@@ -472,7 +472,7 @@ func listOrgPrincipals(t *testing.T, db *store.DB, org string) map[string]bool {
 	return out
 }
 
-// seedOrgWithUserPrincipals prepares tenant + CI Test Admin via Bootstrap
+// seedOrgWithUserPrincipals prepares tenant + Cost Management reporting service accounts via Bootstrap
 // (no SA usernames), then inserts pruneable type=user fixtures for sync tests.
 // Bootstrap itself creates type=service-account principals that prune skips.
 func seedOrgWithUserPrincipals(t *testing.T, db *store.DB, usernames ...string) {
@@ -487,7 +487,7 @@ func seedOrgWithUserPrincipals(t *testing.T, db *store.DB, usernames ...string) 
 	if err := db.QueryRow(`SELECT id FROM tenants WHERE org_id='100001'`).Scan(&tenantID); err != nil {
 		t.Fatalf("tenant: %v", err)
 	}
-	if err := db.QueryRow(`SELECT id FROM groups WHERE name='CI Test Admin' AND tenant_id=?`,
+	if err := db.QueryRow(`SELECT id FROM groups WHERE name='Cost Management reporting service accounts' AND tenant_id=?`,
 		tenantID).Scan(&groupID); err != nil {
 		t.Fatalf("group: %v", err)
 	}
@@ -541,7 +541,7 @@ func TestBootstrapServiceAccountSurvivesPrune(t *testing.T) {
 	if err := Sync(db, Config{
 		BaseURL: srv.URL, Realm: "onprem",
 		ClientID: "rbac-keycloak-sync", ClientSecret: "s3cret",
-		OrgID: "100001", Group: "CI Test Admin", PruneOrphans: true,
+		OrgID: "100001", Group: "Cost Management reporting service accounts", PruneOrphans: true,
 	}); err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
@@ -597,7 +597,7 @@ func TestSyncFailsOnToken401(t *testing.T) {
 	err := Sync(db, Config{
 		BaseURL: srv.URL, Realm: "onprem",
 		ClientID: "id", ClientSecret: "secret",
-		OrgID: "100001", Group: "CI Test Admin", PruneOrphans: true,
+		OrgID: "100001", Group: "Cost Management reporting service accounts", PruneOrphans: true,
 	})
 	if err == nil {
 		t.Fatal("Sync succeeded on token 401, want error")
@@ -628,7 +628,7 @@ func TestSyncFailsOnUsers401(t *testing.T) {
 	err := Sync(db, Config{
 		BaseURL: srv.URL, Realm: "onprem",
 		ClientID: "id", ClientSecret: "secret",
-		OrgID: "100001", Group: "CI Test Admin", PruneOrphans: true,
+		OrgID: "100001", Group: "Cost Management reporting service accounts", PruneOrphans: true,
 	})
 	if err == nil {
 		t.Fatal("Sync succeeded on users 401, want error")
@@ -665,7 +665,7 @@ func TestSyncFailsOnKeycloak5xx(t *testing.T) {
 			err := Sync(db, Config{
 				BaseURL: srv.URL, Realm: "onprem",
 				ClientID: "id", ClientSecret: "secret",
-				OrgID: "100001", Group: "CI Test Admin", PruneOrphans: true,
+				OrgID: "100001", Group: "Cost Management reporting service accounts", PruneOrphans: true,
 			})
 			if err == nil {
 				t.Fatalf("Sync succeeded on %s 5xx, want error", path)
@@ -721,7 +721,7 @@ func TestSyncFailsOnBrokenUsersJSON(t *testing.T) {
 	err := Sync(db, Config{
 		BaseURL: srv.URL, Realm: "onprem",
 		ClientID: "id", ClientSecret: "secret",
-		OrgID: "100001", Group: "CI Test Admin", PruneOrphans: true,
+		OrgID: "100001", Group: "Cost Management reporting service accounts", PruneOrphans: true,
 	})
 	if err == nil {
 		t.Fatal("Sync succeeded on broken users JSON, want error")
@@ -762,7 +762,7 @@ func TestSyncFailsOnTruncatedPagination(t *testing.T) {
 	err := Sync(db, Config{
 		BaseURL: srv.URL, Realm: "onprem",
 		ClientID: "id", ClientSecret: "secret",
-		OrgID: "100001", Group: "CI Test Admin", PruneOrphans: true,
+		OrgID: "100001", Group: "Cost Management reporting service accounts", PruneOrphans: true,
 	})
 	if err == nil {
 		t.Fatal("Sync succeeded on truncated pagination, want error")
@@ -815,7 +815,7 @@ func TestConcurrentSyncDoesNotHalfPrune(t *testing.T) {
 	cfg := Config{
 		BaseURL: srv.URL, Realm: "onprem",
 		ClientID: "id", ClientSecret: "secret",
-		OrgID: "100001", Group: "CI Test Admin", PruneOrphans: true,
+		OrgID: "100001", Group: "Cost Management reporting service accounts", PruneOrphans: true,
 	}
 
 	errs := make(chan error, workers)

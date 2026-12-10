@@ -31,6 +31,7 @@ type Filter struct {
 	IncludeDefaults bool
 	Name            string
 	NameMatch       string
+	ServiceAccount  string
 	PlatformDefault *bool
 	AdminDefault    *bool
 	System          *bool
@@ -82,6 +83,13 @@ func List(db *store.DB, orgID string, f Filter, limit, offset int) (items []Grou
 			where += ` AND LOWER(g.name) LIKE ?`
 			args = append(args, "%"+strings.ToLower(f.Name)+"%")
 		}
+	}
+	if f.ServiceAccount != "" {
+		where += ` AND EXISTS (
+			SELECT 1 FROM group_principals gp JOIN principals p ON p.id = gp.principal_id
+			WHERE gp.group_id = g.id AND p.tenant_id = g.tenant_id
+				AND p.type = 'service-account' AND p.username = ?)`
+		args = append(args, strings.ToLower(f.ServiceAccount))
 	}
 	var count int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM groups g WHERE `+where, args...).Scan(&count); err != nil {
@@ -363,21 +371,28 @@ func (e ErrUnknownPrincipals) Error() string {
 // AddMembers adds existing tenant principals to a group. Unknown usernames
 // return ErrUnknownPrincipals (the HTTP layer answers 404, like upstream).
 func AddMembers(db *store.DB, orgID, groupUUID string, usernames []string) error {
-	return changeMembers(db, orgID, groupUUID, usernames, true)
+	return ChangeMembers(db, orgID, groupUUID, "user", usernames, true)
 }
 
 // RemoveMembers removes principals from a group; unknown names return
 // ErrUnknownPrincipals (404 at the HTTP layer).
 func RemoveMembers(db *store.DB, orgID, groupUUID string, usernames []string) error {
-	return changeMembers(db, orgID, groupUUID, usernames, false)
+	return ChangeMembers(db, orgID, groupUUID, "user", usernames, false)
 }
 
-func changeMembers(db *store.DB, orgID, groupUUID string, usernames []string, add bool) error {
+// ChangeMembers updates a tenant group's membership for one principal type.
+func ChangeMembers(db *store.DB, orgID, groupUUID, principalType string, usernames []string, add bool) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	var groupID int64
-	var pd int
-	if err := db.QueryRow(`SELECT g.id, g.platform_default FROM groups g
+	var pd, admin int
+	if err := tx.QueryRow(`SELECT g.id, g.platform_default, g.admin_default FROM groups g
 		JOIN tenants t ON t.id = g.tenant_id
-		WHERE g.uuid = ? AND t.org_id = ?`, groupUUID, orgID).Scan(&groupID, &pd); err != nil {
+		WHERE g.uuid = ? AND t.org_id = ?`, groupUUID, orgID).Scan(&groupID, &pd, &admin); err != nil {
 		return err
 	}
 	action := "REMOVE"
@@ -386,6 +401,9 @@ func changeMembers(db *store.DB, orgID, groupUUID string, usernames []string, ad
 	}
 	if pd != 0 {
 		return ErrProtected{Action: action, Kind: "platform_default"}
+	}
+	if principalType == "service-account" && admin != 0 && add {
+		return ErrProtected{Action: action, Kind: "admin_default"}
 	}
 	lowered := map[string]bool{}
 	var distinct []string
@@ -400,13 +418,13 @@ func changeMembers(db *store.DB, orgID, groupUUID string, usernames []string, ad
 		return nil
 	}
 	placeholders := make([]string, 0, len(distinct))
-	args := []any{orgID}
+	args := []any{orgID, principalType}
 	for _, u := range distinct {
 		placeholders = append(placeholders, "?")
 		args = append(args, u)
 	}
-	rows, err := db.Query(`SELECT id, username FROM principals WHERE tenant_id =
-		(SELECT id FROM tenants WHERE org_id = ?) AND type = 'user'
+	rows, err := tx.Query(`SELECT id, username FROM principals WHERE tenant_id =
+		(SELECT id FROM tenants WHERE org_id = ?) AND type = ?
 		AND cross_account = 0 AND username IN (`+strings.Join(placeholders, ",")+`)`, args...)
 	if err != nil {
 		return err
@@ -436,19 +454,19 @@ func changeMembers(db *store.DB, orgID, groupUUID string, usernames []string, ad
 	}
 	for _, u := range distinct {
 		if add {
-			if _, err := db.Exec(`INSERT INTO group_principals(group_id, principal_id)
+			if _, err := tx.Exec(`INSERT INTO group_principals(group_id, principal_id)
 				VALUES(?, ?) ON CONFLICT(group_id, principal_id) DO NOTHING`,
 				groupID, idByName[u]); err != nil {
 				return err
 			}
 		} else {
-			if _, err := db.Exec(`DELETE FROM group_principals WHERE group_id=? AND principal_id=?`,
+			if _, err := tx.Exec(`DELETE FROM group_principals WHERE group_id=? AND principal_id=?`,
 				groupID, idByName[u]); err != nil {
 				return err
 			}
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 type ErrProtected struct{ Action, Kind string }

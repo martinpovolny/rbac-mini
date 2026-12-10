@@ -213,6 +213,11 @@ func (tx *Tx) Exec(query string, args ...any) (sql.Result, error) {
 	return tx.Tx.Exec(Rebind(tx.driver, query), args...)
 }
 
+// Query rebinds placeholders for the dialect.
+func (tx *Tx) Query(query string, args ...any) (*sql.Rows, error) {
+	return tx.Tx.Query(Rebind(tx.driver, query), args...)
+}
+
 // QueryRow rebounds placeholders for the dialect.
 func (tx *Tx) QueryRow(query string, args ...any) *sql.Row {
 	return tx.Tx.QueryRow(Rebind(tx.driver, query), args...)

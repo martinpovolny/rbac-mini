@@ -268,8 +268,10 @@ func seedRoleWithFlags(tx *store.Tx, tenantID int64, name, displayName, descript
 	return nil
 }
 
+const reportingGroupName = "Cost Management reporting service accounts"
+
 // Bootstrap wires an org for on-prem CMMO / service-account use: tenant +
-// "CI Test Admin" group carrying the seeded Sources administrator role + one
+// reporting group carrying the seeded Sources administrator role + one
 // principal per username. Principals are type=service-account so Keycloak
 // sync prune (which only deletes type=user) cannot remove them: gateway
 // usernames like cost-mgmt-operator are not Keycloak users. Idempotent; a
@@ -293,21 +295,30 @@ func Bootstrap(db *store.DB, orgID, accountID string, usernames []string) error 
 	if err := tx.QueryRow(`SELECT id FROM tenants WHERE org_id=?`, orgID).Scan(&tenantID); err != nil {
 		return err
 	}
+	// Use the existing policy to identify the legacy bootstrap group. Rename
+	// the row in place to preserve its UUID, memberships, and role bindings.
+	const reportingPolicyName = "CI Test Admin Policy"
+	if _, err := tx.Exec(`UPDATE groups SET name=?, modified=?
+		WHERE tenant_id=? AND name='CI Test Admin' AND system=1
+		AND EXISTS (SELECT 1 FROM policies WHERE group_id=groups.id AND tenant_id=groups.tenant_id AND name=?)`,
+		reportingGroupName, store.Now(), tenantID, reportingPolicyName); err != nil {
+		return fmt.Errorf("rename reporting service accounts group: %w", err)
+	}
 	groupID, err := getOrCreate(tx,
-		`SELECT id FROM groups WHERE name='CI Test Admin' AND tenant_id=?`, []any{tenantID},
+		`SELECT id FROM groups WHERE name=? AND tenant_id=? AND system=1`, []any{reportingGroupName, tenantID},
 		`INSERT INTO groups(uuid, name, description, system, created, modified, tenant_id)
-		 VALUES(?, 'CI Test Admin', 'CMMO / service-account Sources access', 1, ?, ?, ?)
-		 ON CONFLICT(name, tenant_id) DO NOTHING`, store.NewUUID(), store.Now(), store.Now(), tenantID)
+		 VALUES(?, ?, 'CMMO / service-account Sources access', 1, ?, ?, ?)
+		 ON CONFLICT(name, tenant_id) DO NOTHING`, store.NewUUID(), reportingGroupName, store.Now(), store.Now(), tenantID)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve reporting service accounts group: %w", err)
 	}
 	policyID, err := getOrCreate(tx,
-		`SELECT id FROM policies WHERE name='CI Test Admin Policy' AND tenant_id=?`, []any{tenantID},
+		`SELECT id FROM policies WHERE name=? AND tenant_id=? AND group_id=?`, []any{reportingPolicyName, tenantID, groupID},
 		`INSERT INTO policies(uuid, name, group_id, tenant_id)
-		 VALUES(?, 'CI Test Admin Policy', ?, ?)
-		 ON CONFLICT(name, tenant_id) DO NOTHING`, store.NewUUID(), groupID, tenantID)
+		 VALUES(?, ?, ?, ?)
+		 ON CONFLICT(name, tenant_id) DO NOTHING`, store.NewUUID(), reportingPolicyName, groupID, tenantID)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve reporting service accounts policy: %w", err)
 	}
 	var sourcesRoleID, costAdminRoleID int64
 	if err := tx.QueryRow(`SELECT r.id FROM roles r
