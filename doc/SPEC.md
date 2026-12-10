@@ -401,3 +401,41 @@ Layout: [internal/access/access_test.go](../internal/access/access_test.go) (SQL
 [test_view.py:setUp](https://github.com/RedHatInsights/insights-rbac/blob/master/tests/management/access/test_view.py#L39), one subtest per case above) + [contract_test.go](../internal/contract/contract_test.go)
 (koku client logic). Both run under `make test-sqlite` and
 `make test-postgres`.
+
+## On-prem reporting service accounts
+
+A human org admin can register an existing Keycloak client with
+`POST /api/rbac/v1/service-accounts/`. Send `clientId`, the issuer URL
+(`issuer`), and the stable Keycloak token subject (`subject`). Mini derives
+the tenant from the authenticated administrator. The response includes a
+registration `id` and `is_active`. Registration starts with zero permissions
+and never receives platform-default or admin-default grants.
+
+The gateway supplies `identity.type = "ServiceAccount"` and an
+`identity.service_account` object with `client_id`, `username`, `issuer`,
+and `subject`. Mini matches the verified tenant, issuer, subject, and
+case-sensitive client ID. The username is for Koku request context. Human
+username lookup cannot match a registered reporting principal. Deploy the
+compatible Mini and register the account before adding the machine claim to
+an existing Keycloak client. Legacy bootstrap accounts continue on the
+existing gateway identity path during migration.
+
+The Users table uses the existing `GET /principals/?type=all` or
+`type=service-account`. Registered rows include `id` and `clientId`, and
+the identifier filter matches the client ID for those rows. The group picker
+uses `registered_only=true` and the default active status.
+
+Add a reporting account to a tenant group with exactly the public **Sources
+administrator** role using
+`POST /groups/{uuid}/principals/` and
+`{"principals":[{"type":"service-account","clientId":"cmmo-east"}]}`.
+Remove it with `DELETE /groups/{uuid}/principals/?serviceAccounts=cmmo-east`.
+These writes require a human org admin and apply atomically. The access query
+continues to enforce the role restriction if group roles change later.
+
+A human org admin can view `GET /service-accounts/{id}/` or disable the
+registration with `PATCH` to the same URL and `{"is_active":false}`. Disabling
+removes group memberships and keeps the old subject reserved. A recreated
+Keycloak client can use the same client ID with a new subject and receives
+its own registration and grants. Koku may retain the old Sources permissions
+until its access-cache TTL expires.

@@ -53,7 +53,7 @@ func (s *Server) authorize(r *http.Request) (bool, error) {
 	if open {
 		return true, nil
 	}
-	if len(need) == 0 {
+	if len(need) == 0 || user.HasReportingBinding() {
 		return false, nil // mutating request on a path with no delegated rule
 	}
 	entries, err := access.Query(s.db, user.OrgID, user.Username, []string{"rbac"}, false)

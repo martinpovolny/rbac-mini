@@ -388,7 +388,7 @@ func applyOrg(db *store.DB, cfg Config, orgID, accountNumber string, users []kcU
 			admin = 1
 		}
 		var principalID int64
-		err := tx.QueryRow(`SELECT id FROM principals WHERE username=? AND tenant_id=?`,
+		err := tx.QueryRow(`SELECT id FROM principals WHERE username=? AND tenant_id=? AND type='user'`,
 			username, tenantID).Scan(&principalID)
 		if err == sql.ErrNoRows {
 			if _, err := tx.Exec(`INSERT INTO principals(uuid, username, type, user_id, email,
@@ -397,8 +397,11 @@ func applyOrg(db *store.DB, cfg Config, orgID, accountNumber string, users []kcU
 				store.NewUUID(), username, u.ID, u.Email, u.FirstName, u.LastName, admin, active, tenantID); err != nil {
 				return err
 			}
-			if err := tx.QueryRow(`SELECT id FROM principals WHERE username=? AND tenant_id=?`,
-				username, tenantID).Scan(&principalID); err != nil {
+			if err := tx.QueryRow(`SELECT id FROM principals WHERE username=? AND tenant_id=? AND type='user'`,
+				username, tenantID).Scan(&principalID); err == sql.ErrNoRows {
+				// A typed service account already owns this local username.
+				continue
+			} else if err != nil {
 				return err
 			}
 		} else if err != nil {

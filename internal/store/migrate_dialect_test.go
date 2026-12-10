@@ -39,6 +39,38 @@ func TestMigrateSchemaVersionGuard(t *testing.T) {
 	}
 }
 
+func TestMigrateAddsReportingBindingsWithoutChangingLegacyPrincipals(t *testing.T) {
+	db := testdb.Open(t)
+	for _, query := range []string{
+		`DROP TABLE reporting_accounts`,
+		`UPDATE schema_version SET version = 2`,
+		`INSERT INTO tenants(id, org_id, tenant_name) VALUES (42, 'migration-org', 'migration-tenant')`,
+		`INSERT INTO principals(uuid, username, type, service_account_id, tenant_id)
+			VALUES ('legacy-principal', 'cmmo-legacy', 'service-account', 'cmmo-client', 42)`,
+	} {
+		if _, err := db.Exec(query); err != nil {
+			t.Fatalf("prepare version 2 schema: %v", err)
+		}
+	}
+
+	if err := store.Migrate(db); err != nil {
+		t.Fatalf("migrate version 2 schema: %v", err)
+	}
+	if got := storedVersions(t, db); len(got) != 1 || got[0] != store.SchemaVersion {
+		t.Fatalf("stamp = %v, want [%d]", got, store.SchemaVersion)
+	}
+
+	var clientID string
+	var active, bindingCount int
+	err := db.QueryRow(`SELECT service_account_id, is_active, COUNT(reporting_accounts.principal_id)
+		FROM principals LEFT JOIN reporting_accounts ON reporting_accounts.principal_id = principals.id
+		WHERE principals.uuid = 'legacy-principal' GROUP BY service_account_id, is_active`).
+		Scan(&clientID, &active, &bindingCount)
+	if err != nil || clientID != "cmmo-client" || active != 1 || bindingCount != 0 {
+		t.Fatalf("legacy client = %q, active = %d, typed bindings = %d, err = %v", clientID, active, bindingCount, err)
+	}
+}
+
 func storedVersions(t *testing.T, db *store.DB) []int {
 	t.Helper()
 	rows, err := db.Query(`SELECT version FROM schema_version ORDER BY id`)

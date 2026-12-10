@@ -44,6 +44,9 @@ func New(db *store.DB) *Server {
 	s.mux.HandleFunc("GET /api/rbac/v1/ready/", s.handleReady)
 	s.mux.HandleFunc("GET /api/rbac/v1/access/", s.handleAccess)
 	s.mux.HandleFunc("GET /api/rbac/v1/principals/", s.handlePrincipals)
+	s.mux.HandleFunc("POST /api/rbac/v1/service-accounts/", s.handleReportingAccountRegister)
+	s.mux.HandleFunc("GET /api/rbac/v1/service-accounts/{id}/", s.handleReportingAccountGet)
+	s.mux.HandleFunc("PATCH /api/rbac/v1/service-accounts/{id}/", s.handleReportingAccountDisable)
 	s.mux.HandleFunc("GET /api/rbac/v1/permissions/", s.handlePermissions)
 	s.mux.HandleFunc("GET /api/rbac/v1/permissions/options/", s.handlePermissionOptions)
 	s.mux.HandleFunc("POST /api/rbac/v1/roles/", s.handleRoleCreate)
@@ -200,6 +203,9 @@ func principalFilter(q url.Values, limit, offset int) (principal.Filter, error) 
 		return f, err
 	}
 	if f.UsernameOnly, err = queryBool(q, "username_only"); err != nil {
+		return f, err
+	}
+	if f.RegisteredOnly, err = queryBool(q, "registered_only"); err != nil {
 		return f, err
 	}
 	for _, name := range strings.Split(strings.ReplaceAll(q.Get("usernames"), " ", ""), ",") {
@@ -393,7 +399,12 @@ func (s *Server) handleAccess(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	entries, err := access.Query(s.db, user.OrgID, principal, apps, user.Admin)
+	var entries []access.Entry
+	if user.HasReportingBinding() {
+		entries, err = access.QueryReporting(s.db, user, apps)
+	} else {
+		entries, err = access.Query(s.db, user.OrgID, principal, apps, user.Admin)
+	}
 	if err != nil {
 		writeStoreError(w, err)
 		return
@@ -919,16 +930,53 @@ func (s *Server) handleGroupRoles(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// groupMembersBody parses {usernames: [...]} member payloads.
-func groupMembersBody(w http.ResponseWriter, r *http.Request) ([]string, bool) {
+type groupMembers struct {
+	Usernames []string
+	ClientIDs []string
+}
+
+func groupMembersBody(w http.ResponseWriter, r *http.Request) (groupMembers, bool) {
 	var body struct {
-		Usernames []string `json:"usernames"`
+		Usernames  []string `json:"usernames"`
+		Principals []struct {
+			Username string `json:"username"`
+			Type     string `json:"type"`
+			ClientID string `json:"clientId"`
+		} `json:"principals"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
-		return nil, false
+		return groupMembers{}, false
 	}
-	return body.Usernames, true
+	members := groupMembers{Usernames: body.Usernames}
+	for _, p := range body.Principals {
+		switch {
+		case p.Type == "service-account" && p.ClientID != "" && p.Username == "":
+			members.ClientIDs = append(members.ClientIDs, p.ClientID)
+		case (p.Type == "" || p.Type == "user") && p.Username != "" && p.ClientID == "":
+			members.Usernames = append(members.Usernames, p.Username)
+		default:
+			writeError(w, http.StatusBadRequest, "invalid principal in request body")
+			return groupMembers{}, false
+		}
+	}
+	return members, true
+}
+
+func applyGroupMembers(s *Server, w http.ResponseWriter, r *http.Request, user identity.User, members groupMembers, add bool) {
+	if len(members.ClientIDs) != 0 && !user.Admin {
+		writeError(w, http.StatusForbidden, forbiddenDetail)
+		return
+	}
+	if err := group.ChangeMembers(s.db, user.OrgID, r.PathValue("uuid"), members.Usernames, members.ClientIDs, add); err != nil {
+		groupMembersError(w, err)
+		return
+	}
+	response := map[string]any{"usernames": members.Usernames}
+	if len(members.ClientIDs) != 0 {
+		response["serviceAccounts"] = members.ClientIDs
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func groupMembersError(w http.ResponseWriter, err error) {
@@ -939,7 +987,7 @@ func groupMembersError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	if errors.As(err, &protected) {
+	if errors.As(err, &protected) || errors.Is(err, group.ErrReportingGroupRole) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -957,15 +1005,11 @@ func (s *Server) handleGroupPrincipalsAdd(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	usernames, ok := groupMembersBody(w, r)
+	members, ok := groupMembersBody(w, r)
 	if !ok {
 		return
 	}
-	if err := group.AddMembers(s.db, user.OrgID, r.PathValue("uuid"), usernames); err != nil {
-		groupMembersError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"usernames": usernames})
+	applyGroupMembers(s, w, r, user, members, true)
 }
 
 // handleGroupPrincipalsRemove serves DELETE /api/rbac/v1/groups/{uuid}/principals/.
@@ -975,15 +1019,25 @@ func (s *Server) handleGroupPrincipalsRemove(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	usernames, ok := groupMembersBody(w, r)
-	if !ok {
-		return
+	var members groupMembers
+	if r.ContentLength != 0 {
+		var ok bool
+		members, ok = groupMembersBody(w, r)
+		if !ok {
+			return
+		}
 	}
-	if err := group.RemoveMembers(s.db, user.OrgID, r.PathValue("uuid"), usernames); err != nil {
-		groupMembersError(w, err)
-		return
+	for _, name := range strings.Split(r.URL.Query().Get("usernames"), ",") {
+		if name != "" {
+			members.Usernames = append(members.Usernames, name)
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"usernames": usernames})
+	for _, id := range strings.Split(r.URL.Query().Get("serviceAccounts"), ",") {
+		if id != "" {
+			members.ClientIDs = append(members.ClientIDs, id)
+		}
+	}
+	applyGroupMembers(s, w, r, user, members, false)
 }
 
 // handleGroupPrincipals serves GET /api/rbac/v1/groups/{uuid}/principals/.
@@ -1031,6 +1085,10 @@ func (s *Server) handleGroupPrincipals(w http.ResponseWriter, r *http.Request) {
 		[]string{"user", "service-account", "all"}, "user"); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if id := q.Get("principal_username"); filter.Type == "service-account" && id != "" {
+		filter.Usernames = []string{id}
+		filter.MatchCriteria = "partial"
 	}
 	items, total, err := group.Members(s.db, user.OrgID, r.PathValue("uuid"), filter)
 	if err != nil {

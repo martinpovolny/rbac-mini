@@ -19,22 +19,25 @@ type Principal struct {
 	IsOrgAdmin bool   `json:"is_org_admin"`
 	UserID     string `json:"user_id"`
 	Type       string `json:"type"`
+	ID         string `json:"id,omitempty"`
+	ClientID   string `json:"clientId,omitempty"`
 }
 
 // Filter is the validated subset of GET /principals/ query parameters. Zero
 // values follow the Django defaults: type=user, status=enabled,
 // match_criteria=exact, ascending order.
 type Filter struct {
-	Type          string
-	Usernames     []string
-	MatchCriteria string
-	Email         string
-	Status        string
-	AdminOnly     bool
-	UsernameOnly  bool
-	SortDesc      bool
-	Limit         int
-	Offset        int
+	Type           string
+	Usernames      []string
+	MatchCriteria  string
+	Email          string
+	Status         string
+	AdminOnly      bool
+	UsernameOnly   bool
+	RegisteredOnly bool
+	SortDesc       bool
+	Limit          int
+	Offset         int
 	// GroupUUID restricts the result to members of one tenant group.
 	GroupUUID string
 }
@@ -76,9 +79,13 @@ func List(db *store.DB, orgID string, f Filter) ([]Principal, int, error) {
 		where = append(where, `pr.type = ?`)
 		args = append(args, principalType)
 	}
+	identifier := "pr.username"
+	if principalType != "user" {
+		identifier = "COALESCE(ra.active_client_id, pr.service_account_id, pr.username)"
+	}
 	if len(f.Usernames) > 0 {
 		if criteria == "partial" {
-			where = append(where, `LOWER(pr.username) LIKE ?`)
+			where = append(where, `LOWER(`+identifier+`) LIKE ?`)
 			args = append(args, strings.ToLower(f.Usernames[0])+"%")
 		} else {
 			placeholders := make([]string, len(f.Usernames))
@@ -86,7 +93,7 @@ func List(db *store.DB, orgID string, f Filter) ([]Principal, int, error) {
 				placeholders[i] = "?"
 				args = append(args, strings.ToLower(name))
 			}
-			where = append(where, `LOWER(pr.username) IN (`+strings.Join(placeholders, ",")+`)`)
+			where = append(where, `LOWER(`+identifier+`) IN (`+strings.Join(placeholders, ",")+`)`)
 		}
 	}
 	if f.Email != "" {
@@ -107,6 +114,9 @@ func List(db *store.DB, orgID string, f Filter) ([]Principal, int, error) {
 	if f.AdminOnly {
 		where = append(where, `pr.is_org_admin = 1`)
 	}
+	if f.RegisteredOnly {
+		where = append(where, "ra.principal_id IS NOT NULL")
+	}
 	if f.GroupUUID != "" {
 		where = append(where, `EXISTS (SELECT 1 FROM group_principals gp
 			JOIN groups g ON g.id = gp.group_id
@@ -120,9 +130,12 @@ func List(db *store.DB, orgID string, f Filter) ([]Principal, int, error) {
 	}
 	q := `SELECT pr.username, ` + emailExpr + `,
 		COALESCE(pr.first_name,''), COALESCE(pr.last_name,''),
-		pr.is_active, pr.is_org_admin, COALESCE(pr.user_id,''), pr.type
+		pr.is_active, pr.is_org_admin, COALESCE(pr.user_id,''), pr.type,
+		CASE WHEN ra.principal_id IS NOT NULL THEN pr.uuid ELSE '' END,
+		COALESCE(pr.service_account_id,'')
 		FROM principals pr JOIN tenants t ON t.id = pr.tenant_id
-		WHERE ` + strings.Join(where, " AND ") + ` ORDER BY pr.username` + order
+		LEFT JOIN reporting_accounts ra ON ra.principal_id = pr.id AND ra.tenant_id = t.id
+		WHERE ` + strings.Join(where, " AND ") + ` ORDER BY ` + identifier + order
 	rows, err := db.Query(q, args...)
 	if err != nil {
 		return nil, 0, err
@@ -135,19 +148,22 @@ func List(db *store.DB, orgID string, f Filter) ([]Principal, int, error) {
 		var item Principal
 		var active, admin int
 		if err := rows.Scan(&item.Username, &item.Email, &item.FirstName, &item.LastName,
-			&active, &admin, &item.UserID, &item.Type); err != nil {
+			&active, &admin, &item.UserID, &item.Type, &item.ID, &item.ClientID); err != nil {
 			return nil, 0, err
 		}
 		item.IsActive = active == 1
 		item.IsOrgAdmin = admin == 1
 		found[strings.ToLower(item.Username)] = true
+		if item.ClientID != "" {
+			found[strings.ToLower(item.ClientID)] = true
+		}
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
 
-	if criteria != "partial" {
+	if criteria != "partial" && principalType == "user" {
 		items = append(items, unknownStubs(f.Usernames, found, status, f.AdminOnly, f.Email, criteria)...)
 	}
 	sortItems(items, f.SortDesc)
@@ -199,10 +215,17 @@ func unknownStubs(usernames []string, found map[string]bool,
 
 func sortItems(items []Principal, desc bool) {
 	sort.SliceStable(items, func(i, j int) bool {
-		a, b := strings.ToLower(items[i].Username), strings.ToLower(items[j].Username)
+		a, b := principalName(items[i]), principalName(items[j])
 		if desc {
 			return a > b
 		}
 		return a < b
 	})
+}
+
+func principalName(p Principal) string {
+	if p.Type == "service-account" && p.ClientID != "" {
+		return strings.ToLower(p.ClientID)
+	}
+	return strings.ToLower(p.Username)
 }

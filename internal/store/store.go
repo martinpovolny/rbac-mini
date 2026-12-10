@@ -46,7 +46,7 @@ func NewUUID() string {
 // v2: access join-column indexes — group_principals(principal_id),
 // policies(group_id), access(role_id) — whose absence cost about 2.5x
 // throughput on multi-tenant databases (COST-8626 multi-org stage).
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 // schemaVersionTable is the single-row version stamp. It is part of Schema,
 // but Migrate also creates it first so the version can be read before any
@@ -58,8 +58,7 @@ CREATE TABLE IF NOT EXISTS schema_version (
 );
 `
 
-// Schema is the portable DDL for the 10 v1 tables plus the schema_version
-// stamp (SPEC §3).
+// Schema is the portable DDL for the v1 tables and schema version stamp.
 // Types are restricted to INTEGER / TEXT so the same statements run on
 // SQLite (dev/test) and Postgres (prod DDL adds SERIAL equivalents
 // separately). No DISTINCT ON, no JSON operators, no expression indexes.
@@ -86,6 +85,15 @@ CREATE TABLE IF NOT EXISTS principals (
   cross_account INTEGER NOT NULL DEFAULT 0,
   tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   UNIQUE (username, tenant_id)
+);
+CREATE TABLE IF NOT EXISTS reporting_accounts (
+  principal_id INTEGER NOT NULL UNIQUE REFERENCES principals(id) ON DELETE CASCADE,
+  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  issuer TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  active_client_id TEXT,
+  UNIQUE (tenant_id, issuer, subject),
+  UNIQUE (tenant_id, active_client_id)
 );
 CREATE TABLE IF NOT EXISTS groups (
   id INTEGER PRIMARY KEY,
@@ -211,6 +219,11 @@ func (db *DB) Begin() (*Tx, error) {
 // Exec rebounds placeholders for the dialect.
 func (tx *Tx) Exec(query string, args ...any) (sql.Result, error) {
 	return tx.Tx.Exec(Rebind(tx.driver, query), args...)
+}
+
+// Query rebounds placeholders for the dialect.
+func (tx *Tx) Query(query string, args ...any) (*sql.Rows, error) {
+	return tx.Tx.Query(Rebind(tx.driver, query), args...)
 }
 
 // QueryRow rebounds placeholders for the dialect.

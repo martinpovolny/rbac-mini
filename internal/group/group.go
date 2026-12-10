@@ -2,7 +2,9 @@ package group
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"rbac-go/internal/principal"
@@ -363,21 +365,28 @@ func (e ErrUnknownPrincipals) Error() string {
 // AddMembers adds existing tenant principals to a group. Unknown usernames
 // return ErrUnknownPrincipals (the HTTP layer answers 404, like upstream).
 func AddMembers(db *store.DB, orgID, groupUUID string, usernames []string) error {
-	return changeMembers(db, orgID, groupUUID, usernames, true)
+	return ChangeMembers(db, orgID, groupUUID, usernames, nil, true)
 }
 
 // RemoveMembers removes principals from a group; unknown names return
 // ErrUnknownPrincipals (404 at the HTTP layer).
 func RemoveMembers(db *store.DB, orgID, groupUUID string, usernames []string) error {
-	return changeMembers(db, orgID, groupUUID, usernames, false)
+	return ChangeMembers(db, orgID, groupUUID, usernames, nil, false)
 }
 
-func changeMembers(db *store.DB, orgID, groupUUID string, usernames []string, add bool) error {
-	var groupID int64
-	var pd int
-	if err := db.QueryRow(`SELECT g.id, g.platform_default FROM groups g
+// ChangeMembers applies human and reporting-account membership changes together.
+func ChangeMembers(db *store.DB, orgID, groupUUID string, usernames, clientIDs []string, add bool) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var groupID, tenantID int64
+	var pd, admin int
+	if err := tx.QueryRow(`SELECT g.id, t.id, g.platform_default, g.admin_default FROM groups g
 		JOIN tenants t ON t.id = g.tenant_id
-		WHERE g.uuid = ? AND t.org_id = ?`, groupUUID, orgID).Scan(&groupID, &pd); err != nil {
+		WHERE g.uuid = ? AND t.org_id = ?`, groupUUID, orgID).Scan(&groupID, &tenantID, &pd, &admin); err != nil {
 		return err
 	}
 	action := "REMOVE"
@@ -387,68 +396,99 @@ func changeMembers(db *store.DB, orgID, groupUUID string, usernames []string, ad
 	if pd != 0 {
 		return ErrProtected{Action: action, Kind: "platform_default"}
 	}
-	lowered := map[string]bool{}
-	var distinct []string
-	for _, u := range usernames {
-		u = strings.ToLower(u)
-		if !lowered[u] {
-			lowered[u] = true
-			distinct = append(distinct, u)
+	if len(clientIDs) != 0 && add {
+		if admin != 0 {
+			return ErrProtected{Action: action, Kind: "admin_default"}
+		}
+		if err := validateReportingGroup(tx, groupID); err != nil {
+			return err
 		}
 	}
-	if len(distinct) == 0 {
-		return nil
-	}
-	placeholders := make([]string, 0, len(distinct))
-	args := []any{orgID}
-	for _, u := range distinct {
-		placeholders = append(placeholders, "?")
-		args = append(args, u)
-	}
-	rows, err := db.Query(`SELECT id, username FROM principals WHERE tenant_id =
-		(SELECT id FROM tenants WHERE org_id = ?) AND type = 'user'
-		AND cross_account = 0 AND username IN (`+strings.Join(placeholders, ",")+`)`, args...)
+	ids, err := resolveMembers(tx, tenantID, usernames, `SELECT id, username FROM principals
+		WHERE tenant_id=? AND type='user' AND cross_account=0 AND username IN (`, true)
 	if err != nil {
 		return err
 	}
-	idByName := map[string]int64{}
-	for rows.Next() {
-		var id int64
-		var u string
-		if err := rows.Scan(&id, &u); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		idByName[strings.ToLower(u)] = id
-	}
-	_ = rows.Close()
-	if err := rows.Err(); err != nil {
+	reportingIDs, err := resolveMembers(tx, tenantID, clientIDs, `SELECT principal_id, active_client_id
+		FROM reporting_accounts WHERE tenant_id=? AND active_client_id IN (`, false)
+	if err != nil {
 		return err
 	}
-	var missing []string
-	for _, u := range distinct {
-		if _, ok := idByName[u]; !ok {
-			missing = append(missing, u)
-		}
-	}
-	if len(missing) > 0 {
-		return ErrUnknownPrincipals{Names: missing}
-	}
-	for _, u := range distinct {
+	for _, id := range append(ids, reportingIDs...) {
 		if add {
-			if _, err := db.Exec(`INSERT INTO group_principals(group_id, principal_id)
-				VALUES(?, ?) ON CONFLICT(group_id, principal_id) DO NOTHING`,
-				groupID, idByName[u]); err != nil {
+			if _, err := tx.Exec(`INSERT INTO group_principals(group_id, principal_id)
+				VALUES(?, ?) ON CONFLICT(group_id, principal_id) DO NOTHING`, groupID, id); err != nil {
 				return err
 			}
-		} else {
-			if _, err := db.Exec(`DELETE FROM group_principals WHERE group_id=? AND principal_id=?`,
-				groupID, idByName[u]); err != nil {
-				return err
-			}
+		} else if _, err := tx.Exec(`DELETE FROM group_principals WHERE group_id=? AND principal_id=?`, groupID, id); err != nil {
+			return err
 		}
+	}
+	return tx.Commit()
+}
+
+var ErrReportingGroupRole = errors.New("reporting accounts require a group with only the Sources administrator role")
+
+func validateReportingGroup(tx *store.Tx, groupID int64) error {
+	var total, sources int
+	if err := tx.QueryRow(`SELECT COUNT(DISTINCT r.id),
+		COUNT(DISTINCT CASE WHEN r.system=1 AND r.name='Sources administrator'
+			AND t.tenant_name='public' THEN r.id END)
+		FROM policies p JOIN policy_roles pr ON p.id=pr.policy_id
+		JOIN roles r ON r.id=pr.role_id JOIN tenants t ON t.id=r.tenant_id
+		WHERE p.group_id=?`, groupID).Scan(&total, &sources); err != nil {
+		return err
+	}
+	if total != 1 || sources != 1 {
+		return ErrReportingGroupRole
 	}
 	return nil
+}
+
+func resolveMembers(tx *store.Tx, tenantID int64, names []string, query string, lower bool) ([]int64, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	wanted := make(map[string]bool, len(names))
+	args := []any{tenantID}
+	placeholders := make([]string, 0, len(names))
+	for _, name := range names {
+		if lower {
+			name = strings.ToLower(name)
+		}
+		if !wanted[name] {
+			wanted[name] = true
+			args = append(args, name)
+			placeholders = append(placeholders, "?")
+		}
+	}
+	rows, err := tx.Query(query+strings.Join(placeholders, ",")+")", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	ids := make([]int64, 0, len(wanted))
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+		delete(wanted, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(wanted) != 0 {
+		missing := make([]string, 0, len(wanted))
+		for name := range wanted {
+			missing = append(missing, name)
+		}
+		sort.Strings(missing)
+		return nil, ErrUnknownPrincipals{Names: missing}
+	}
+	return ids, nil
 }
 
 type ErrProtected struct{ Action, Kind string }

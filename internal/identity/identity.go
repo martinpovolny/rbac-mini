@@ -14,6 +14,8 @@ type User struct {
 	Admin         bool
 	IsServiceAcct bool
 	ClientID      string
+	Issuer        string
+	Subject       string
 }
 
 type rhIdentity struct {
@@ -29,8 +31,16 @@ type rhIdentity struct {
 		ServiceAccount *struct {
 			ClientID string `json:"client_id"`
 			Username string `json:"username"`
+			Issuer   string `json:"issuer"`
+			Subject  string `json:"subject"`
 		} `json:"service_account"`
 	} `json:"identity"`
+}
+
+// HasReportingBinding distinguishes gateway identities carrying the new
+// immutable binding from the legacy service-account header.
+func (u User) HasReportingBinding() bool {
+	return u.IsServiceAcct && (u.Issuer != "" || u.Subject != "")
 }
 
 // Parse decodes an x-rh-identity header value (base64 JSON) into a User.
@@ -61,6 +71,8 @@ func Parse(header string) (User, error) {
 			OrgID:         orgID,
 			IsServiceAcct: true,
 			ClientID:      id.Identity.ServiceAccount.ClientID,
+			Issuer:        id.Identity.ServiceAccount.Issuer,
+			Subject:       id.Identity.ServiceAccount.Subject,
 		}, nil
 	}
 	if id.Identity.User == nil || id.Identity.User.Username == "" {

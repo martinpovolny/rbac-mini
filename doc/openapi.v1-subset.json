@@ -264,6 +264,15 @@
                 "all"
               ]
             }
+          },
+          {
+            "name": "registered_only",
+            "in": "query",
+            "description": "Only principals with an on-prem Keycloak reporting binding.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
           }
         ],
         "responses": {
@@ -1765,6 +1774,22 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "usernames",
+            "in": "query",
+            "description": "Comma-separated human usernames.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "serviceAccounts",
+            "in": "query",
+            "description": "Comma-separated reporting client IDs. Requires a human org administrator.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2071,6 +2096,126 @@
           }
         }
       }
+    },
+    "/service-accounts/": {
+      "post": {
+        "operationId": "registerReportingAccount",
+        "summary": "Register an existing Keycloak reporting client as a human org administrator",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportingAccountRegistration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Reporting account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportingAccount"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid identity fields"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Human org administrator required"
+          },
+          "409": {
+            "description": "Subject or active client ID already registered for the tenant"
+          }
+        }
+      }
+    },
+    "/service-accounts/{id}/": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getReportingAccount",
+        "summary": "Get a reporting account as a human org administrator",
+        "responses": {
+          "200": {
+            "description": "Reporting account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportingAccount"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Human org administrator required"
+          },
+          "404": {
+            "description": "Unknown reporting account in this tenant"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "disableReportingAccount",
+        "summary": "Disable a reporting account and revoke its group memberships",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "is_active"
+                ],
+                "properties": {
+                  "is_active": {
+                    "type": "boolean",
+                    "enum": [
+                      false
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The account is disabled"
+          },
+          "400": {
+            "description": "Expected is_active false"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Human org administrator required"
+          },
+          "404": {
+            "description": "Unknown reporting account in this tenant"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2313,6 +2458,13 @@
               "service-account"
             ],
             "example": "user"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "clientId": {
+            "type": "string"
           }
         }
       },
@@ -2637,9 +2789,6 @@
         ]
       },
       "GroupPrincipalIn": {
-        "required": [
-          "usernames"
-        ],
         "properties": {
           "usernames": {
             "type": "array",
@@ -2649,6 +2798,48 @@
             "example": [
               "alice"
             ]
+          },
+          "principals": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "clientId",
+                    "type"
+                  ],
+                  "properties": {
+                    "clientId": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "service-account"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "username"
+                  ],
+                  "properties": {
+                    "username": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "user"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
           }
         }
       },
@@ -2867,6 +3058,53 @@
             "items": {
               "$ref": "#/components/schemas/RoleOut"
             }
+          }
+        }
+      },
+      "ReportingAccountRegistration": {
+        "type": "object",
+        "required": [
+          "clientId",
+          "issuer",
+          "subject"
+        ],
+        "properties": {
+          "clientId": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        }
+      },
+      "ReportingAccount": {
+        "type": "object",
+        "required": [
+          "id",
+          "clientId",
+          "issuer",
+          "subject",
+          "is_active"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "is_active": {
+            "type": "boolean"
           }
         }
       }
