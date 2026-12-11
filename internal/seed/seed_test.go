@@ -326,7 +326,7 @@ func TestBootstrapRenamesLegacyGroupInPlace(t *testing.T) {
 		}
 	}
 	var name string
-	if err := db.QueryRow(`SELECT name FROM groups WHERE uuid=?`, groupUUID).Scan(&name); err != nil || name != reportingGroupName {
+	if err := db.QueryRow(`SELECT name FROM groups WHERE uuid=?`, groupUUID).Scan(&name); err != nil || name != ReportingGroupName {
 		t.Fatalf("group after upgrade = %q, %v", name, err)
 	}
 	var memberships int
@@ -335,7 +335,7 @@ func TestBootstrapRenamesLegacyGroupInPlace(t *testing.T) {
 		t.Fatalf("group memberships = %d, %v, want 2", memberships, err)
 	}
 	var groups int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM groups WHERE name IN (?, 'CI Test Admin')`, reportingGroupName).Scan(&groups); err != nil || groups != 1 {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM groups WHERE name IN (?, 'CI Test Admin')`, ReportingGroupName).Scan(&groups); err != nil || groups != 1 {
 		t.Fatalf("bootstrap group count = %d, %v, want 1", groups, err)
 	}
 	var names []string
@@ -368,12 +368,12 @@ func TestBootstrapDoesNotAdoptCustomerReportingGroup(t *testing.T) {
 	if err := Bootstrap(db, "100001", "acct", []string{"cost-mgmt-operator"}); err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
-	if _, err := db.Exec(`UPDATE groups SET name='CI Test Admin' WHERE name=?`, reportingGroupName); err != nil {
+	if _, err := db.Exec(`UPDATE groups SET name='CI Test Admin' WHERE name=?`, ReportingGroupName); err != nil {
 		t.Fatalf("simulate legacy group: %v", err)
 	}
 	if _, err := db.Exec(`INSERT INTO groups(uuid, name, description, system, created, modified, tenant_id)
 		SELECT ?, ?, 'Customer-managed group', 0, ?, ?, tenant_id FROM groups WHERE name='CI Test Admin'`,
-		store.NewUUID(), reportingGroupName, store.Now(), store.Now()); err != nil {
+		store.NewUUID(), ReportingGroupName, store.Now(), store.Now()); err != nil {
 		t.Fatalf("create conflicting customer group: %v", err)
 	}
 	if err := Bootstrap(db, "100001", "acct", []string{"new-reporter"}); err == nil {
@@ -384,7 +384,7 @@ func TestBootstrapDoesNotAdoptCustomerReportingGroup(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(CASE WHEN g.name='CI Test Admin' THEN 1 END),
 		COUNT(CASE WHEN g.name=? THEN 1 END)
 		FROM group_principals gp JOIN groups g ON g.id=gp.group_id`,
-		reportingGroupName).Scan(&legacyMemberships, &customerMemberships); err != nil {
+		ReportingGroupName).Scan(&legacyMemberships, &customerMemberships); err != nil {
 		t.Fatalf("read memberships: %v", err)
 	}
 	if legacyMemberships != 1 || customerMemberships != 0 {

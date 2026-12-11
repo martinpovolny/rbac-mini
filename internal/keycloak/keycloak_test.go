@@ -857,3 +857,72 @@ func TestConcurrentSyncDoesNotHalfPrune(t *testing.T) {
 		t.Errorf("stale carol survived concurrent prune: %v", after)
 	}
 }
+
+// A sync configured before bootstrap renamed its group still names the legacy
+// group. It must keep joining the renamed group instead of failing every run.
+func TestSyncResolvesLegacyBootstrapGroupName(t *testing.T) {
+	db := testdb.Open(t)
+	seedOrgWithUserPrincipals(t, db)
+
+	var seen []string
+	srv := stubKeycloak(t, []string{"alice"}, &seen)
+	defer srv.Close()
+
+	err := Sync(db, Config{
+		BaseURL: srv.URL, Realm: "onprem",
+		ClientID: "rbac-keycloak-sync", ClientSecret: "s3cret",
+		OrgID: "100001", Group: seed.LegacyReportingGroupName, PruneOrphans: true,
+	})
+	if err != nil {
+		t.Fatalf("Sync with the legacy group name returned error: %v", err)
+	}
+	var members int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM group_principals gp
+		JOIN groups g ON g.id = gp.group_id
+		JOIN principals pr ON pr.id = gp.principal_id
+		JOIN tenants t ON t.id = g.tenant_id
+		WHERE t.org_id='100001' AND g.name=? AND pr.username='alice'`,
+		seed.ReportingGroupName).Scan(&members); err != nil {
+		t.Fatal(err)
+	}
+	if members != 1 {
+		t.Errorf("alice memberships in %q = %d, want 1", seed.ReportingGroupName, members)
+	}
+}
+
+// The alias applies only while no group carries the legacy name: an
+// administrator-created group with that name keeps resolving to itself.
+func TestSyncPrefersExistingGroupWithLegacyName(t *testing.T) {
+	db := testdb.Open(t)
+	seedOrgWithUserPrincipals(t, db)
+	var tenantID int64
+	if err := db.QueryRow(`SELECT id FROM tenants WHERE org_id='100001'`).Scan(&tenantID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO groups(uuid, name, description, system, created, modified, tenant_id)
+		VALUES(?, ?, 'custom', 0, ?, ?, ?)`, store.NewUUID(), seed.LegacyReportingGroupName,
+		store.Now(), store.Now(), tenantID); err != nil {
+		t.Fatal(err)
+	}
+
+	var seen []string
+	srv := stubKeycloak(t, []string{"alice"}, &seen)
+	defer srv.Close()
+	if err := Sync(db, Config{
+		BaseURL: srv.URL, Realm: "onprem",
+		ClientID: "rbac-keycloak-sync", ClientSecret: "s3cret",
+		OrgID: "100001", Group: seed.LegacyReportingGroupName, PruneOrphans: true,
+	}); err != nil {
+		t.Fatalf("Sync returned error: %v", err)
+	}
+	var group string
+	if err := db.QueryRow(`SELECT g.name FROM group_principals gp
+		JOIN groups g ON g.id = gp.group_id
+		JOIN principals pr ON pr.id = gp.principal_id
+		WHERE g.tenant_id=? AND pr.username='alice'`, tenantID).Scan(&group); err != nil {
+		t.Fatal(err)
+	}
+	if group != seed.LegacyReportingGroupName {
+		t.Errorf("alice joined %q, want the existing %q group", group, seed.LegacyReportingGroupName)
+	}
+}

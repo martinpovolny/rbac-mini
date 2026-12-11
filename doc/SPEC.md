@@ -247,7 +247,9 @@ prune (which deletes orphan `type=user` rows) cannot remove gateway usernames
 such as `cost-mgmt-operator` that never appear in Keycloak's usable user list
 ([COST-8231](https://redhat.atlassian.net/browse/COST-8231)). Rerunning bootstrap
 renames an existing `CI Test Admin` bootstrap group in place and preserves its
-ID, memberships, and additional role assignments.
+ID, memberships, and additional role assignments. A Keycloak sync whose
+`SYNC_GROUP` still names `CI Test Admin` resolves to the renamed group while no
+group with the legacy name exists.
 
 On-prem User Access lists these accounts with `GET /principals/?type=service-account`
 or `type=all`. For additional roles, an org admin adds the service account to

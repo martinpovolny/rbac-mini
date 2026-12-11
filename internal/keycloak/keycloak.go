@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"rbac-go/internal/seed"
 	"rbac-go/internal/store"
 )
 
@@ -367,8 +368,15 @@ func applyOrg(db *store.DB, cfg Config, orgID, accountNumber string, users []kcU
 	}
 	var groupID int64
 	if cfg.Group != "" {
-		if err := tx.QueryRow(`SELECT id FROM groups WHERE name=? AND tenant_id=?`,
-			cfg.Group, tenantID).Scan(&groupID); err != nil {
+		err := tx.QueryRow(`SELECT id FROM groups WHERE name=? AND tenant_id=?`,
+			cfg.Group, tenantID).Scan(&groupID)
+		if err == sql.ErrNoRows && cfg.Group == seed.LegacyReportingGroupName {
+			// Bootstrap renamed the legacy group in place; keep configurations
+			// that still name it working.
+			err = tx.QueryRow(`SELECT id FROM groups WHERE name=? AND tenant_id=? AND system=1`,
+				seed.ReportingGroupName, tenantID).Scan(&groupID)
+		}
+		if err != nil {
 			return fmt.Errorf("unknown group %q: run bootstrap first: %w", cfg.Group, err)
 		}
 	}

@@ -268,7 +268,13 @@ func seedRoleWithFlags(tx *store.Tx, tenantID int64, name, displayName, descript
 	return nil
 }
 
-const reportingGroupName = "Cost Management reporting service accounts"
+// ReportingGroupName is the bootstrap group for reporting service accounts.
+// LegacyReportingGroupName is its name before COST-8706; Bootstrap renames
+// that group in place, and Keycloak sync still accepts the old name.
+const (
+	ReportingGroupName       = "Cost Management reporting service accounts"
+	LegacyReportingGroupName = "CI Test Admin"
+)
 
 // Bootstrap wires an org for on-prem CMMO / service-account use: tenant +
 // reporting group carrying the seeded Sources administrator role + one
@@ -299,16 +305,16 @@ func Bootstrap(db *store.DB, orgID, accountID string, usernames []string) error 
 	// the row in place to preserve its UUID, memberships, and role bindings.
 	const reportingPolicyName = "CI Test Admin Policy"
 	if _, err := tx.Exec(`UPDATE groups SET name=?, modified=?
-		WHERE tenant_id=? AND name='CI Test Admin' AND system=1
+		WHERE tenant_id=? AND name=? AND system=1
 		AND EXISTS (SELECT 1 FROM policies WHERE group_id=groups.id AND tenant_id=groups.tenant_id AND name=?)`,
-		reportingGroupName, store.Now(), tenantID, reportingPolicyName); err != nil {
+		ReportingGroupName, store.Now(), tenantID, LegacyReportingGroupName, reportingPolicyName); err != nil {
 		return fmt.Errorf("rename reporting service accounts group: %w", err)
 	}
 	groupID, err := getOrCreate(tx,
-		`SELECT id FROM groups WHERE name=? AND tenant_id=? AND system=1`, []any{reportingGroupName, tenantID},
+		`SELECT id FROM groups WHERE name=? AND tenant_id=? AND system=1`, []any{ReportingGroupName, tenantID},
 		`INSERT INTO groups(uuid, name, description, system, created, modified, tenant_id)
 		 VALUES(?, ?, 'CMMO / service-account Sources access', 1, ?, ?, ?)
-		 ON CONFLICT(name, tenant_id) DO NOTHING`, store.NewUUID(), reportingGroupName, store.Now(), store.Now(), tenantID)
+		 ON CONFLICT(name, tenant_id) DO NOTHING`, store.NewUUID(), ReportingGroupName, store.Now(), store.Now(), tenantID)
 	if err != nil {
 		return fmt.Errorf("resolve reporting service accounts group: %w", err)
 	}
