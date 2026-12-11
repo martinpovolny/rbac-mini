@@ -301,14 +301,41 @@ func Bootstrap(db *store.DB, orgID, accountID string, usernames []string) error 
 	if err := tx.QueryRow(`SELECT id FROM tenants WHERE org_id=?`, orgID).Scan(&tenantID); err != nil {
 		return err
 	}
-	// Use the existing policy to identify the legacy bootstrap group. Rename
-	// the row in place to preserve its UUID, memberships, and role bindings.
+	// The bootstrap policy name is tenant-unique, so the group that owns it is
+	// the bootstrap group, whatever its current name or system flag: earlier
+	// releases adopted any group named "CI Test Admin" (including customer
+	// groups with system=0), and administrators may have renamed it. Migrate
+	// that row in place to preserve its UUID, memberships, and role bindings.
 	const reportingPolicyName = "CI Test Admin Policy"
-	if _, err := tx.Exec(`UPDATE groups SET name=?, modified=?
-		WHERE tenant_id=? AND name=? AND system=1
-		AND EXISTS (SELECT 1 FROM policies WHERE group_id=groups.id AND tenant_id=groups.tenant_id AND name=?)`,
-		ReportingGroupName, store.Now(), tenantID, LegacyReportingGroupName, reportingPolicyName); err != nil {
-		return fmt.Errorf("rename reporting service accounts group: %w", err)
+	var policyID int64
+	var ownerID sql.NullInt64
+	err = tx.QueryRow(`SELECT id, group_id FROM policies WHERE tenant_id=? AND name=?`,
+		tenantID, reportingPolicyName).Scan(&policyID, &ownerID)
+	if err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("find reporting service accounts policy: %w", err)
+	}
+	// Another group already using the reporting name blocks both migration and
+	// creation; never adopt or rename a customer's group.
+	var conflict struct {
+		id     int64
+		system int
+	}
+	switch cerr := tx.QueryRow(`SELECT id, system FROM groups WHERE tenant_id=? AND name=?`,
+		tenantID, ReportingGroupName).Scan(&conflict.id, &conflict.system); {
+	case cerr == sql.ErrNoRows:
+	case cerr != nil:
+		return fmt.Errorf("check reporting service accounts group: %w", cerr)
+	case ownerID.Valid && conflict.id == ownerID.Int64:
+	case conflict.system != 1 || ownerID.Valid:
+		return fmt.Errorf("org %s already has a group named %q that bootstrap does not manage; "+
+			"rename or delete that group, then rerun bootstrap", orgID, ReportingGroupName)
+	}
+	if ownerID.Valid {
+		if _, err := tx.Exec(`UPDATE groups SET name=?, system=1, modified=?
+			WHERE id=? AND (name<>? OR system<>1)`,
+			ReportingGroupName, store.Now(), ownerID.Int64, ReportingGroupName); err != nil {
+			return fmt.Errorf("migrate reporting service accounts group: %w", err)
+		}
 	}
 	groupID, err := getOrCreate(tx,
 		`SELECT id FROM groups WHERE name=? AND tenant_id=? AND system=1`, []any{ReportingGroupName, tenantID},
@@ -318,13 +345,21 @@ func Bootstrap(db *store.DB, orgID, accountID string, usernames []string) error 
 	if err != nil {
 		return fmt.Errorf("resolve reporting service accounts group: %w", err)
 	}
-	policyID, err := getOrCreate(tx,
-		`SELECT id FROM policies WHERE name=? AND tenant_id=? AND group_id=?`, []any{reportingPolicyName, tenantID, groupID},
-		`INSERT INTO policies(uuid, name, group_id, tenant_id)
-		 VALUES(?, ?, ?, ?)
-		 ON CONFLICT(name, tenant_id) DO NOTHING`, store.NewUUID(), reportingPolicyName, groupID, tenantID)
-	if err != nil {
-		return fmt.Errorf("resolve reporting service accounts policy: %w", err)
+	switch {
+	case policyID == 0:
+		if _, err := tx.Exec(`INSERT INTO policies(uuid, name, group_id, tenant_id) VALUES(?, ?, ?, ?)`,
+			store.NewUUID(), reportingPolicyName, groupID, tenantID); err != nil {
+			return fmt.Errorf("create reporting service accounts policy: %w", err)
+		}
+		if err := tx.QueryRow(`SELECT id FROM policies WHERE tenant_id=? AND name=?`,
+			tenantID, reportingPolicyName).Scan(&policyID); err != nil {
+			return fmt.Errorf("resolve reporting service accounts policy: %w", err)
+		}
+	case !ownerID.Valid:
+		// A policy whose group was deleted lost its owner; reattach it.
+		if _, err := tx.Exec(`UPDATE policies SET group_id=? WHERE id=?`, groupID, policyID); err != nil {
+			return fmt.Errorf("attach reporting service accounts policy: %w", err)
+		}
 	}
 	var sourcesRoleID, costAdminRoleID int64
 	if err := tx.QueryRow(`SELECT r.id FROM roles r

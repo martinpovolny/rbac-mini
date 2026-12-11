@@ -392,6 +392,113 @@ func TestBootstrapDoesNotAdoptCustomerReportingGroup(t *testing.T) {
 	}
 }
 
+// The pre-COST-8706 bootstrap adopted any group named "CI Test Admin", including
+// a customer-created one (system=0), and attached its policy to it. A group the
+// administrator renamed keeps that policy too. Bootstrap must migrate the group
+// that owns its policy instead of failing on the tenant-unique policy name.
+func TestBootstrapMigratesGroupOwningLegacyPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		legacy string
+		system int
+	}{
+		{"adopted customer group", LegacyReportingGroupName, 0},
+		{"renamed by an administrator", "Reporting robots", 0},
+		{"renamed system group", "Reporting robots", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := testDB(t)
+			if err := Seed(db); err != nil {
+				t.Fatalf("Seed: %v", err)
+			}
+			if err := Bootstrap(db, "100001", "acct", []string{"cost-mgmt-operator"}); err != nil {
+				t.Fatalf("Bootstrap: %v", err)
+			}
+			var groupUUID string
+			if err := db.QueryRow(`SELECT uuid FROM groups WHERE name=?`, ReportingGroupName).Scan(&groupUUID); err != nil {
+				t.Fatalf("group: %v", err)
+			}
+			if _, err := db.Exec(`UPDATE groups SET name=?, system=? WHERE uuid=?`, tc.legacy, tc.system, groupUUID); err != nil {
+				t.Fatalf("simulate legacy state: %v", err)
+			}
+			for range 2 {
+				if err := Bootstrap(db, "100001", "acct", []string{"new-reporter"}); err != nil {
+					t.Fatalf("re-Bootstrap: %v", err)
+				}
+			}
+			var name string
+			var system, groups, members int
+			if err := db.QueryRow(`SELECT name, system FROM groups WHERE uuid=?`, groupUUID).Scan(&name, &system); err != nil {
+				t.Fatalf("group after upgrade: %v", err)
+			}
+			if name != ReportingGroupName || system != 1 {
+				t.Errorf("group after upgrade = %q system=%d, want %q system=1", name, system, ReportingGroupName)
+			}
+			if err := db.QueryRow(`SELECT COUNT(*) FROM groups g JOIN tenants t ON t.id=g.tenant_id
+				WHERE t.org_id='100001' AND g.name IN (?, ?)`, ReportingGroupName, tc.legacy).Scan(&groups); err != nil {
+				t.Fatal(err)
+			}
+			if groups != 1 {
+				t.Errorf("groups named %q or %q = %d, want the migrated group only", ReportingGroupName, tc.legacy, groups)
+			}
+			if err := db.QueryRow(`SELECT COUNT(*) FROM group_principals gp JOIN groups g ON g.id=gp.group_id
+				WHERE g.uuid=?`, groupUUID).Scan(&members); err != nil {
+				t.Fatal(err)
+			}
+			if members != 2 {
+				t.Errorf("members of the migrated group = %d, want the original and the new service account", members)
+			}
+		})
+	}
+}
+
+// A bootstrap policy without a group (legacy data) is reattached instead of
+// failing on its tenant-unique name.
+func TestBootstrapReattachesOrphanedPolicy(t *testing.T) {
+	db := testDB(t)
+	if err := Seed(db); err != nil {
+		t.Fatalf("Seed: %v", err)
+	}
+	if err := Bootstrap(db, "100001", "acct", nil); err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE policies SET group_id=NULL WHERE name='CI Test Admin Policy'`); err != nil {
+		t.Fatalf("orphan policy: %v", err)
+	}
+	if err := Bootstrap(db, "100001", "acct", nil); err != nil {
+		t.Fatalf("re-Bootstrap: %v", err)
+	}
+	var owner string
+	if err := db.QueryRow(`SELECT g.name FROM policies p JOIN groups g ON g.id=p.group_id
+		WHERE p.name='CI Test Admin Policy'`).Scan(&owner); err != nil || owner != ReportingGroupName {
+		t.Fatalf("policy owner = %q, %v; want %q", owner, err, ReportingGroupName)
+	}
+}
+
+// A customer group that already uses the reporting name blocks the migration
+// with an error that says which group to resolve.
+func TestBootstrapNamesConflictingReportingGroup(t *testing.T) {
+	db := testDB(t)
+	if err := Seed(db); err != nil {
+		t.Fatalf("Seed: %v", err)
+	}
+	if err := Bootstrap(db, "100001", "acct", []string{"cost-mgmt-operator"}); err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE groups SET name=? WHERE name=?`, LegacyReportingGroupName, ReportingGroupName); err != nil {
+		t.Fatalf("simulate legacy group: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO groups(uuid, name, description, system, created, modified, tenant_id)
+		SELECT ?, ?, 'Customer-managed group', 0, ?, ?, tenant_id FROM groups WHERE name=?`,
+		store.NewUUID(), ReportingGroupName, store.Now(), store.Now(), LegacyReportingGroupName); err != nil {
+		t.Fatalf("create conflicting customer group: %v", err)
+	}
+	err := Bootstrap(db, "100001", "acct", nil)
+	if err == nil || !strings.Contains(err.Error(), ReportingGroupName) || !strings.Contains(err.Error(), "rename or delete") {
+		t.Fatalf("Bootstrap error = %v, want an actionable conflict naming %q", err, ReportingGroupName)
+	}
+}
+
 func TestBootstrapSkipsEmptyUsernames(t *testing.T) {
 	db := testDB(t)
 	if err := Seed(db); err != nil {

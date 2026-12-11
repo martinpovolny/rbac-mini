@@ -246,8 +246,12 @@ bind removed. Principals are stored as `type=service-account` so Keycloak sync
 prune (which deletes orphan `type=user` rows) cannot remove gateway usernames
 such as `cost-mgmt-operator` that never appear in Keycloak's usable user list
 ([COST-8231](https://redhat.atlassian.net/browse/COST-8231)). Rerunning bootstrap
-renames an existing `CI Test Admin` bootstrap group in place and preserves its
-ID, memberships, and additional role assignments. A Keycloak sync whose
+finds its group through the tenant-unique `CI Test Admin Policy` and migrates
+that group in place (name and `system=1`), preserving its ID, memberships, and
+additional role assignments. This covers the legacy `CI Test Admin` group,
+including one an earlier bootstrap adopted with `system=0`, and a bootstrap group
+an administrator renamed. A different group that already uses the reporting name
+stops bootstrap with an error asking to rename or delete it. A Keycloak sync whose
 `SYNC_GROUP` still names `CI Test Admin` resolves to the renamed group while no
 group with the legacy name exists.
 

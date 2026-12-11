@@ -915,14 +915,26 @@ func TestSyncPrefersExistingGroupWithLegacyName(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Sync returned error: %v", err)
 	}
-	var group string
-	if err := db.QueryRow(`SELECT g.name FROM group_principals gp
+	rows, err := db.Query(`SELECT g.name FROM group_principals gp
 		JOIN groups g ON g.id = gp.group_id
 		JOIN principals pr ON pr.id = gp.principal_id
-		WHERE g.tenant_id=? AND pr.username='alice'`, tenantID).Scan(&group); err != nil {
+		WHERE g.tenant_id=? AND pr.username='alice' ORDER BY g.name`, tenantID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if group != seed.LegacyReportingGroupName {
-		t.Errorf("alice joined %q, want the existing %q group", group, seed.LegacyReportingGroupName)
+	defer rows.Close()
+	var groups []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		groups = append(groups, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 1 || groups[0] != seed.LegacyReportingGroupName {
+		t.Errorf("alice's groups = %v, want only the existing %q group", groups, seed.LegacyReportingGroupName)
 	}
 }
