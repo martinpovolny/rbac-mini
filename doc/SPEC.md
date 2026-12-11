@@ -259,16 +259,23 @@ On-prem User Access lists these accounts with `GET /principals/?type=service-acc
 or `type=all`. For additional roles, an org admin adds the service account to
 an ordinary group that carries those roles. Use
 `POST /groups/{uuid}/principals/?principal_type=service-account` with
-`{"usernames":["cost-mgmt-operator"]}`. The same request body with `DELETE`
-removes the membership. The group member list supports the same principal type
-and an optional `principal_username` prefix filter. Selecting the service account
+`{"usernames":["cost-mgmt-operator"]}`. To remove members, `DELETE` takes
+upstream's comma-separated `usernames=` and `service-accounts=` query
+parameters and answers 204; both kinds change in one transaction. Without
+those parameters it reads the same body as `POST`, of one `principal_type`.
+The group member list supports the same principal type and an optional
+`principal_username` filter: a case-insensitive substring of the username,
+for users and service accounts. Selecting the service account
 in Users opens Groups with `GET /groups/?service_account=cost-mgmt-operator`.
 The exact gateway username filter returns the tenant groups with that
 service account as an explicit member.
 
 Membership changes are scoped to the org and principal type. They apply
 atomically, require an org admin for service accounts, and do not add service
-accounts to platform-default or admin-default groups. Bootstrap continues to
+accounts to platform-default or admin-default groups. Like upstream, the API
+does not add principals to or remove them from `system` groups, which includes
+the bootstrap reporting group; bootstrap and Keycloak sync maintain that
+membership. Bootstrap continues to
 supply the base Sources grant. Create a separate group for additional roles
 so changing or removing that membership leaves the Sources grant intact.
 

@@ -1397,8 +1397,8 @@ func TestGroupMemberManagement(t *testing.T) {
 	if code, body := postMembers(uuid, http.MethodDelete, `{"usernames":["ghost"]}`); code != http.StatusNotFound || !strings.Contains(body, "not found") {
 		t.Errorf("remove unknown user: status = %d body %s, want 404 + not found", code, body)
 	}
-	if code, _ := postMembers(uuid, http.MethodDelete, `{"usernames":["test_user"]}`); code != http.StatusOK {
-		t.Errorf("remove: status = %d, want 200", code)
+	if code, _ := postMembers(uuid, http.MethodDelete, `{"usernames":["test_user"]}`); code != http.StatusNoContent {
+		t.Errorf("remove: status = %d, want 204", code)
 	}
 	if got, _ := members(uuid); len(got) != 0 {
 		t.Errorf("members after remove = %v, want []", got)

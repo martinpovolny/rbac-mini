@@ -97,7 +97,7 @@ func TestBootstrapServiceAccountCanReceiveAdditionalRoles(t *testing.T) {
 	checkGroups(true)
 	bootstrap("100001", reporterName)
 	checkAccess(true)
-	request(http.MethodDelete, serviceMembers, admin, body, http.StatusOK)
+	request(http.MethodDelete, serviceMembers, admin, body, http.StatusNoContent)
 	checkAccess(false)
 	checkGroups(false)
 }

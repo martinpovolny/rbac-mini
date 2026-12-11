@@ -37,7 +37,13 @@ type Filter struct {
 	Offset        int
 	// GroupUUID restricts the result to members of one tenant group.
 	GroupUUID string
+	// UsernameContains keeps principals whose username contains the value,
+	// ignoring case (the group member list's principal_username filter).
+	UsernameContains string
 }
+
+// likeEscaper escapes LIKE wildcards so user input matches literally.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // emailExpr is the effective email: the stored Keycloak address, or the
 // synthetic <username>@local fallback used when none exists. `||` is portable
@@ -88,6 +94,10 @@ func List(db *store.DB, orgID string, f Filter) ([]Principal, int, error) {
 			}
 			where = append(where, `LOWER(pr.username) IN (`+strings.Join(placeholders, ",")+`)`)
 		}
+	}
+	if f.UsernameContains != "" {
+		where = append(where, `LOWER(pr.username) LIKE ? ESCAPE '\'`)
+		args = append(args, "%"+likeEscaper.Replace(strings.ToLower(f.UsernameContains))+"%")
 	}
 	if f.Email != "" {
 		if criteria == "partial" {

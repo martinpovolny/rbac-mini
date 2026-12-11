@@ -1650,7 +1650,7 @@
           {
             "name": "principal_username",
             "in": "query",
-            "description": "Case-insensitive username prefix for service-account group members.",
+            "description": "Case-insensitive substring of the member username, for users and service accounts.",
             "schema": {
               "type": "string"
             }
@@ -1801,21 +1801,38 @@
               "enum": ["user", "service-account"],
               "default": "user"
             }
+          },
+          {
+            "name": "usernames",
+            "in": "query",
+            "description": "Comma-separated usernames of users to remove. With usernames or service-accounts the request body is ignored.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "service-accounts",
+            "in": "query",
+            "description": "Comma-separated service-account usernames (client IDs) to remove. Requires an org administrator.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
-          "$ref": "#/components/requestBodies/GroupPrincipalIn"
-        },
-        "responses": {
-          "200": {
-            "description": "Principals removed from group",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GroupMembersResponse"
-                }
+          "description": "Earlier form, used when neither usernames nor service-accounts is set: the usernames to remove, all of principal_type.",
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupPrincipalIn"
               }
             }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Principals removed from group"
           },
           "400": {
             "description": "Bad Input"

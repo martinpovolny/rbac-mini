@@ -179,8 +179,8 @@ func TestRBACGroupMembershipNeedsPrincipalWrite(t *testing.T) {
 	if !memberOf(t, db, "g-a", "newbie") {
 		t.Fatal("forbidden DELETE still removed the member")
 	}
-	if rec := send(t, s, "DELETE", path, aa, body); rec.Code != http.StatusOK {
-		t.Fatalf("group:write+principal:write DELETE = %d, want 200; body=%s", rec.Code, rec.Body)
+	if rec := send(t, s, "DELETE", path, aa, body); rec.Code != http.StatusNoContent {
+		t.Fatalf("group:write+principal:write DELETE = %d, want 204; body=%s", rec.Code, rec.Body)
 	}
 	if memberOf(t, db, "g-a", "newbie") {
 		t.Fatal("authorized DELETE did not remove the member")

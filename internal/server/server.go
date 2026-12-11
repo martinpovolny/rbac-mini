@@ -956,8 +956,52 @@ func (s *Server) handleGroupPrincipalsAdd(w http.ResponseWriter, r *http.Request
 }
 
 // handleGroupPrincipalsRemove serves DELETE /api/rbac/v1/groups/{uuid}/principals/.
+//
+// Like upstream, it takes comma-separated usernames= and service-accounts=
+// query parameters and answers 204. Without them it reads the earlier
+// {"usernames": [...]} body with principal_type=.
 func (s *Server) handleGroupPrincipalsRemove(w http.ResponseWriter, r *http.Request) {
-	s.changeGroupPrincipals(w, r, false)
+	q := r.URL.Query()
+	if !q.Has("usernames") && !q.Has("service-accounts") {
+		s.changeGroupPrincipals(w, r, false)
+		return
+	}
+	user, err := identity.Parse(r.Header.Get("X-Rh-Identity"))
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	serviceAccounts := splitCSV(q.Get("service-accounts"))
+	if len(serviceAccounts) > 0 && !canChangeServiceAccounts(user) {
+		writeError(w, http.StatusForbidden, forbiddenDetail)
+		return
+	}
+	changes := []group.MemberChange{
+		{PrincipalType: "user", Usernames: splitCSV(q.Get("usernames"))},
+		{PrincipalType: "service-account", Usernames: serviceAccounts},
+	}
+	if err := group.ChangeMembersBatch(s.db, user.OrgID, r.PathValue("uuid"), changes, false); err != nil {
+		groupMembersError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// canChangeServiceAccounts reports whether the caller may change service-account
+// membership: an org admin who is not itself a service account.
+func canChangeServiceAccounts(user identity.User) bool {
+	return user.Admin && !user.IsServiceAcct
+}
+
+// splitCSV splits a comma-separated query value, dropping empty entries.
+func splitCSV(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func (s *Server) changeGroupPrincipals(w http.ResponseWriter, r *http.Request, add bool) {
@@ -971,7 +1015,7 @@ func (s *Server) changeGroupPrincipals(w http.ResponseWriter, r *http.Request, a
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if principalType == "service-account" && (!user.Admin || user.IsServiceAcct) {
+	if principalType == "service-account" && !canChangeServiceAccounts(user) {
 		writeError(w, http.StatusForbidden, forbiddenDetail)
 		return
 	}
@@ -981,6 +1025,10 @@ func (s *Server) changeGroupPrincipals(w http.ResponseWriter, r *http.Request, a
 	}
 	if err := group.ChangeMembers(s.db, user.OrgID, r.PathValue("uuid"), principalType, usernames, add); err != nil {
 		groupMembersError(w, err)
+		return
+	}
+	if !add {
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"usernames": usernames})
@@ -1032,10 +1080,8 @@ func (s *Server) handleGroupPrincipals(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if name := q.Get("principal_username"); filter.Type == "service-account" && name != "" {
-		filter.Usernames = []string{name}
-		filter.MatchCriteria = "partial"
-	}
+	// Upstream filters group members with username__icontains.
+	filter.UsernameContains = q.Get("principal_username")
 	items, total, err := group.Members(s.db, user.OrgID, r.PathValue("uuid"), filter)
 	if err != nil {
 		writeNotFoundOrStoreError(w, err)
