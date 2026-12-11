@@ -145,7 +145,7 @@ except where noted:
   (was `400`; upstream raises `Http404`, `management/group/definer.py`).
 * `POST /groups/{uuid}/principals/` with an unknown username → `404`
   (was `400`; upstream returns `404`, `management/group/view.py`).
-  Bootstrapped service-account usernames count as unknown here (§3).
+  Lookups are scoped to the tenant and requested principal type (§3).
 * Store-unreachable / timeout → `503` on every API handler instead of `500`.
   This is a deliberate improvement over Django, which has no such split.
   `GET /access/` therefore answers `503` (koku: `5xx` → `424`), never a
@@ -240,19 +240,37 @@ rows seeded before a flag existed (the code issues an `UPDATE` after
 `INSERT ... ON CONFLICT DO NOTHING`).
 
 `rbac-mini bootstrap --org … --users …` materializes CMMO / service-account
-principals for an org: tenant + `CI Test Admin` group with **Sources
+principals for an org: tenant + `Cost Management reporting service accounts` group with **Sources
 administrator** (`sources:*:*`) ensured and any leftover **Cost Administrator**
 bind removed. Principals are stored as `type=service-account` so Keycloak sync
 prune (which deletes orphan `type=user` rows) cannot remove gateway usernames
 such as `cost-mgmt-operator` that never appear in Keycloak's usable user list
-([COST-8231](https://redhat.atlassian.net/browse/COST-8231)).
+([COST-8231](https://redhat.atlassian.net/browse/COST-8231)). Rerunning bootstrap
+finds its group through the tenant-unique `CI Test Admin Policy` and migrates
+that group in place (name and `system=1`), preserving its ID, memberships, and
+additional role assignments. This covers the legacy `CI Test Admin` group,
+including one an earlier bootstrap adopted with `system=0`, and a bootstrap group
+an administrator renamed. A different group that already uses the reporting name
+stops bootstrap with an error asking to rename or delete it. A Keycloak sync whose
+`SYNC_GROUP` still names `CI Test Admin` resolves to the renamed group while no
+group with the legacy name exists.
 
-Group membership for those principals is owned by the bootstrap job.
-`POST`/`DELETE /groups/{uuid}/principals/` resolve only `type=user`, so they
-return 404 (unknown principal) for bootstrapped gateway usernames; `GET .../principals/` defaults
-to `principal_type=user` and hides them unless `type=service-account` or
-`type=all` is requested. Widening the members API for service accounts is a
-follow-up product decision, not part of the bootstrap path.
+On-prem User Access lists these accounts with `GET /principals/?type=service-account`
+or `type=all`. For additional roles, an org admin adds the service account to
+an ordinary group that carries those roles. Use
+`POST /groups/{uuid}/principals/?principal_type=service-account` with
+`{"usernames":["cost-mgmt-operator"]}`. The same request body with `DELETE`
+removes the membership. The group member list supports the same principal type
+and an optional `principal_username` prefix filter. Selecting the service account
+in Users opens Groups with `GET /groups/?service_account=cost-mgmt-operator`.
+The exact gateway username filter returns the tenant groups with that
+service account as an explicit member.
+
+Membership changes are scoped to the org and principal type. They apply
+atomically, require an org admin for service accounts, and do not add service
+accounts to platform-default or admin-default groups. Bootstrap continues to
+supply the base Sources grant. Create a separate group for additional roles
+so changing or removing that membership leaves the Sources grant intact.
 
 ## 4. Identity Header
 

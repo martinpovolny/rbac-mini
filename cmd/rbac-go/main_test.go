@@ -123,7 +123,7 @@ func TestSyncCommand(t *testing.T) {
 	if err := run([]string{"sync",
 		"--keycloak-url", srv.URL, "--realm", "onprem",
 		"--client-id", "rbac-keycloak-sync", "--client-secret", "s3cret",
-		"--org", "100001", "--group", "CI Test Admin", "--prune-orphans"}, dsn); err != nil {
+		"--org", "100001", "--group", "Cost Management reporting service accounts", "--prune-orphans"}, dsn); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
 

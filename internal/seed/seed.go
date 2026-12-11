@@ -268,8 +268,16 @@ func seedRoleWithFlags(tx *store.Tx, tenantID int64, name, displayName, descript
 	return nil
 }
 
+// ReportingGroupName is the bootstrap group for reporting service accounts.
+// LegacyReportingGroupName is its name before COST-8706; Bootstrap renames
+// that group in place, and Keycloak sync still accepts the old name.
+const (
+	ReportingGroupName       = "Cost Management reporting service accounts"
+	LegacyReportingGroupName = "CI Test Admin"
+)
+
 // Bootstrap wires an org for on-prem CMMO / service-account use: tenant +
-// "CI Test Admin" group carrying the seeded Sources administrator role + one
+// reporting group carrying the seeded Sources administrator role + one
 // principal per username. Principals are type=service-account so Keycloak
 // sync prune (which only deletes type=user) cannot remove them: gateway
 // usernames like cost-mgmt-operator are not Keycloak users. Idempotent; a
@@ -293,21 +301,65 @@ func Bootstrap(db *store.DB, orgID, accountID string, usernames []string) error 
 	if err := tx.QueryRow(`SELECT id FROM tenants WHERE org_id=?`, orgID).Scan(&tenantID); err != nil {
 		return err
 	}
-	groupID, err := getOrCreate(tx,
-		`SELECT id FROM groups WHERE name='CI Test Admin' AND tenant_id=?`, []any{tenantID},
-		`INSERT INTO groups(uuid, name, description, system, created, modified, tenant_id)
-		 VALUES(?, 'CI Test Admin', 'CMMO / service-account Sources access', 1, ?, ?, ?)
-		 ON CONFLICT(name, tenant_id) DO NOTHING`, store.NewUUID(), store.Now(), store.Now(), tenantID)
-	if err != nil {
-		return err
+	// The bootstrap policy name is tenant-unique, so the group that owns it is
+	// the bootstrap group, whatever its current name or system flag: earlier
+	// releases adopted any group named "CI Test Admin" (including customer
+	// groups with system=0), and administrators may have renamed it. Migrate
+	// that row in place to preserve its UUID, memberships, and role bindings.
+	const reportingPolicyName = "CI Test Admin Policy"
+	var policyID int64
+	var ownerID sql.NullInt64
+	err = tx.QueryRow(`SELECT id, group_id FROM policies WHERE tenant_id=? AND name=?`,
+		tenantID, reportingPolicyName).Scan(&policyID, &ownerID)
+	if err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("find reporting service accounts policy: %w", err)
 	}
-	policyID, err := getOrCreate(tx,
-		`SELECT id FROM policies WHERE name='CI Test Admin Policy' AND tenant_id=?`, []any{tenantID},
-		`INSERT INTO policies(uuid, name, group_id, tenant_id)
-		 VALUES(?, 'CI Test Admin Policy', ?, ?)
-		 ON CONFLICT(name, tenant_id) DO NOTHING`, store.NewUUID(), groupID, tenantID)
+	// Another group already using the reporting name blocks both migration and
+	// creation; never adopt or rename a customer's group.
+	var conflict struct {
+		id     int64
+		system int
+	}
+	switch cerr := tx.QueryRow(`SELECT id, system FROM groups WHERE tenant_id=? AND name=?`,
+		tenantID, ReportingGroupName).Scan(&conflict.id, &conflict.system); {
+	case cerr == sql.ErrNoRows:
+	case cerr != nil:
+		return fmt.Errorf("check reporting service accounts group: %w", cerr)
+	case ownerID.Valid && conflict.id == ownerID.Int64:
+	case conflict.system != 1 || ownerID.Valid:
+		return fmt.Errorf("org %s already has a group named %q that bootstrap does not manage; "+
+			"rename or delete that group, then rerun bootstrap", orgID, ReportingGroupName)
+	}
+	if ownerID.Valid {
+		if _, err := tx.Exec(`UPDATE groups SET name=?, system=1, modified=?
+			WHERE id=? AND (name<>? OR system<>1)`,
+			ReportingGroupName, store.Now(), ownerID.Int64, ReportingGroupName); err != nil {
+			return fmt.Errorf("migrate reporting service accounts group: %w", err)
+		}
+	}
+	groupID, err := getOrCreate(tx,
+		`SELECT id FROM groups WHERE name=? AND tenant_id=? AND system=1`, []any{ReportingGroupName, tenantID},
+		`INSERT INTO groups(uuid, name, description, system, created, modified, tenant_id)
+		 VALUES(?, ?, 'CMMO / service-account Sources access', 1, ?, ?, ?)
+		 ON CONFLICT(name, tenant_id) DO NOTHING`, store.NewUUID(), ReportingGroupName, store.Now(), store.Now(), tenantID)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve reporting service accounts group: %w", err)
+	}
+	switch {
+	case policyID == 0:
+		if _, err := tx.Exec(`INSERT INTO policies(uuid, name, group_id, tenant_id) VALUES(?, ?, ?, ?)`,
+			store.NewUUID(), reportingPolicyName, groupID, tenantID); err != nil {
+			return fmt.Errorf("create reporting service accounts policy: %w", err)
+		}
+		if err := tx.QueryRow(`SELECT id FROM policies WHERE tenant_id=? AND name=?`,
+			tenantID, reportingPolicyName).Scan(&policyID); err != nil {
+			return fmt.Errorf("resolve reporting service accounts policy: %w", err)
+		}
+	case !ownerID.Valid:
+		// A policy whose group was deleted lost its owner; reattach it.
+		if _, err := tx.Exec(`UPDATE policies SET group_id=? WHERE id=?`, groupID, policyID); err != nil {
+			return fmt.Errorf("attach reporting service accounts policy: %w", err)
+		}
 	}
 	var sourcesRoleID, costAdminRoleID int64
 	if err := tx.QueryRow(`SELECT r.id FROM roles r

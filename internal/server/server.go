@@ -952,34 +952,34 @@ func groupMembersError(w http.ResponseWriter, err error) {
 
 // handleGroupPrincipalsAdd serves POST /api/rbac/v1/groups/{uuid}/principals/.
 func (s *Server) handleGroupPrincipalsAdd(w http.ResponseWriter, r *http.Request) {
-	user, err := identity.Parse(r.Header.Get("X-Rh-Identity"))
-	if err != nil {
-		writeError(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-	usernames, ok := groupMembersBody(w, r)
-	if !ok {
-		return
-	}
-	if err := group.AddMembers(s.db, user.OrgID, r.PathValue("uuid"), usernames); err != nil {
-		groupMembersError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"usernames": usernames})
+	s.changeGroupPrincipals(w, r, true)
 }
 
 // handleGroupPrincipalsRemove serves DELETE /api/rbac/v1/groups/{uuid}/principals/.
 func (s *Server) handleGroupPrincipalsRemove(w http.ResponseWriter, r *http.Request) {
+	s.changeGroupPrincipals(w, r, false)
+}
+
+func (s *Server) changeGroupPrincipals(w http.ResponseWriter, r *http.Request, add bool) {
 	user, err := identity.Parse(r.Header.Get("X-Rh-Identity"))
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	principalType, err := queryEnum(r.URL.Query(), "principal_type", []string{"user", "service-account"}, "user")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if principalType == "service-account" && (!user.Admin || user.IsServiceAcct) {
+		writeError(w, http.StatusForbidden, forbiddenDetail)
 		return
 	}
 	usernames, ok := groupMembersBody(w, r)
 	if !ok {
 		return
 	}
-	if err := group.RemoveMembers(s.db, user.OrgID, r.PathValue("uuid"), usernames); err != nil {
+	if err := group.ChangeMembers(s.db, user.OrgID, r.PathValue("uuid"), principalType, usernames, add); err != nil {
 		groupMembersError(w, err)
 		return
 	}
@@ -1031,6 +1031,10 @@ func (s *Server) handleGroupPrincipals(w http.ResponseWriter, r *http.Request) {
 		[]string{"user", "service-account", "all"}, "user"); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if name := q.Get("principal_username"); filter.Type == "service-account" && name != "" {
+		filter.Usernames = []string{name}
+		filter.MatchCriteria = "partial"
 	}
 	items, total, err := group.Members(s.db, user.OrgID, r.PathValue("uuid"), filter)
 	if err != nil {
@@ -1219,7 +1223,7 @@ func (s *Server) handleGroupsList(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	filter := group.Filter{Name: q.Get("name"), NameMatch: "partial"}
+	filter := group.Filter{Name: q.Get("name"), NameMatch: "partial", ServiceAccount: q.Get("service_account")}
 	if filter.Name != "" {
 		if filter.NameMatch, err = queryEnum(q, "name_match",
 			[]string{"partial", "exact"}, "partial"); err != nil {

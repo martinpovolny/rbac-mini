@@ -1201,6 +1201,14 @@
         "operationId": "listGroups",
         "parameters": [
           {
+            "name": "service_account",
+            "in": "query",
+            "description": "Exact gateway username of a service-account member in the tenant, case-insensitive.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
@@ -1547,6 +1555,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "principal_type",
+            "in": "query",
+            "description": "The principal type to add or remove. Service account membership requires an org administrator.",
+            "schema": {
+              "type": "string",
+              "enum": ["user", "service-account"],
+              "default": "user"
+            }
           }
         ],
         "requestBody": {
@@ -1580,7 +1598,7 @@
             }
           },
           "404": {
-            "description": "Not Found: unknown group, or unknown principal (not a user of this tenant)",
+            "description": "The group or a principal of the requested type was not found in this tenant",
             "content": {
               "application/json": {
                 "schema": {
@@ -1627,6 +1645,14 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "principal_username",
+            "in": "query",
+            "description": "Case-insensitive username prefix for service-account group members.",
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -1765,11 +1791,31 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "principal_type",
+            "in": "query",
+            "description": "The principal type to add or remove. Service account membership requires an org administrator.",
+            "schema": {
+              "type": "string",
+              "enum": ["user", "service-account"],
+              "default": "user"
+            }
           }
         ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/GroupPrincipalIn"
+        },
         "responses": {
-          "204": {
-            "description": "Principals removed from group"
+          "200": {
+            "description": "Principals removed from group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupMembersResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "Bad Input"
@@ -1814,16 +1860,6 @@
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GroupPrincipalIn"
               }
             }
           }
