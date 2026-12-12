@@ -16,6 +16,15 @@ type User struct {
 	ClientID      string
 }
 
+// PrincipalType is the stored principal type this identity may resolve:
+// "service-account" for a ServiceAccount identity, otherwise "user".
+func (u User) PrincipalType() string {
+	if u.IsServiceAcct {
+		return "service-account"
+	}
+	return "user"
+}
+
 type rhIdentity struct {
 	OrgID    string `json:"org_id"`
 	Identity struct {

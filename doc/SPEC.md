@@ -105,6 +105,12 @@ Query semantics ([management/querysets.py:244-270](https://github.com/RedHatInsi
 
 1. Resolve `Principal` by username + tenant (lowercased, [principal/model.py:55-58](https://github.com/RedHatInsights/insights-rbac/blob/master/rbac/management/principal/model.py#L55-L58)).
    Unknown principal → empty `data`, HTTP 200 (koku treats `[]` as denied).
+   The principal's stored `type` must match the identity: a `User` identity
+   resolves only `type=user` principals and a `ServiceAccount` identity only
+   `type=service-account` principals, so neither can take the other's grants
+   by sharing a username. The org-admin `username` override names the
+   principal explicitly and resolves either type. The RBAC-on-RBAC check
+   (§6.1) resolves the caller the same way.
 2. Join principal → `group_principals` → groups (tenant-scoped + `public`
    tenant platform roles) → policies → policy_roles → roles → access →
    permission + resourceDefinitions.
@@ -244,7 +250,8 @@ principals for an org: tenant + `Cost Management reporting service accounts` gro
 administrator** (`sources:*:*`) ensured and any leftover **Cost Administrator**
 bind removed. Principals are stored as `type=service-account` so Keycloak sync
 prune (which deletes orphan `type=user` rows) cannot remove gateway usernames
-such as `cost-mgmt-operator` that never appear in Keycloak's usable user list
+such as `service-account-cost-management-operator` that never appear in Keycloak's usable user list.
+Only a `ServiceAccount` identity resolves these principals (see `/access/`)
 ([COST-8231](https://redhat.atlassian.net/browse/COST-8231)). Rerunning bootstrap
 finds its group through the tenant-unique `CI Test Admin Policy` and migrates
 that group in place (name and `system=1`), preserving its ID, memberships, and
@@ -275,8 +282,10 @@ so changing or removing that membership leaves the Sources grant intact.
 ## 4. Identity Header
 
 `x-rh-identity` = base64 JSON: `{org_id, identity:{type: User|ServiceAccount,
-user:{username, is_org_admin}, service_account:{client_id}}, entitlements}`.
-Lowercase usernames. Service accounts never org-admin. Missing/invalid header
+user:{username, is_org_admin}, service_account:{client_id, username}}, entitlements}`.
+Lowercase usernames. Service accounts never org-admin, and they resolve only
+`type=service-account` principals (`service_account.username`, else
+`service-account-<client_id>`). Missing/invalid header
 → `401`; valid header, unknown tenant → auto-create tenant row (`ready=true`),
 empty access (matches bootstrap behavior).
 

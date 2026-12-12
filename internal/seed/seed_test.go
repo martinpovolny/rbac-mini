@@ -120,14 +120,14 @@ func TestSeedCostAdministrator(t *testing.T) {
 		SELECT 'pu-viewer', 'viewer', id FROM tenants WHERE org_id='200002'`); err != nil {
 		t.Fatalf("principal: %v", err)
 	}
-	adminAccess, err := access.Query(db, "200002", "viewer", []string{"cost-management"}, true)
+	adminAccess, err := access.Query(db, "200002", "viewer", "user", []string{"cost-management"}, true)
 	if err != nil {
 		t.Fatalf("admin Query: %v", err)
 	}
 	if len(adminAccess) != 1 || adminAccess[0].Permission != "cost-management:*:*" {
 		t.Errorf("org admin access = %v, want [cost-management:*:*]", adminAccess)
 	}
-	userAccess, err := access.Query(db, "200002", "viewer", []string{"cost-management"}, false)
+	userAccess, err := access.Query(db, "200002", "viewer", "user", []string{"cost-management"}, false)
 	if err != nil {
 		t.Fatalf("user Query: %v", err)
 	}
@@ -210,14 +210,14 @@ func TestBootstrapGrantsSourcesAdministrator(t *testing.T) {
 		}
 	}
 
-	sources, err := access.Query(db, "100001", "cost-mgmt-operator", []string{"sources"}, false)
+	sources, err := access.Query(db, "100001", "cost-mgmt-operator", "service-account", []string{"sources"}, false)
 	if err != nil {
 		t.Fatalf("Query sources: %v", err)
 	}
 	if len(sources) != 1 || sources[0].Permission != "sources:*:*" {
 		t.Errorf("sources access = %v, want [sources:*:*]", sources)
 	}
-	cost, err := access.Query(db, "100001", "cost-mgmt-operator", []string{"cost-management"}, false)
+	cost, err := access.Query(db, "100001", "cost-mgmt-operator", "service-account", []string{"cost-management"}, false)
 	if err != nil {
 		t.Fatalf("Query cost-management: %v", err)
 	}

@@ -56,7 +56,7 @@ func (s *Server) authorize(r *http.Request) (bool, error) {
 	if len(need) == 0 {
 		return false, nil // mutating request on a path with no delegated rule
 	}
-	entries, err := access.Query(s.db, user.OrgID, user.Username, []string{"rbac"}, false)
+	entries, err := access.Query(s.db, user.OrgID, user.Username, user.PrincipalType(), []string{"rbac"}, false)
 	if err != nil {
 		return false, err
 	}

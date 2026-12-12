@@ -55,7 +55,7 @@ func TestGetAccessNoAppSupplied(t *testing.T) {
 
 	// No application filter returns everything (openapi: "When no application
 	// is supplied, all permissions for the principal are returned").
-	got, err := Query(db, "100001", "test_user", nil, false)
+	got, err := Query(db, "100001", "test_user", "user", nil, false)
 	if err != nil {
 		t.Fatalf("Query returned error: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestGetAccessUnknownPrincipalEmpty(t *testing.T) {
 		"unknown user":   {"100001", "nobody-unassigned"},
 		"unknown tenant": {"999999", "test_user"},
 	} {
-		got, err := Query(db, pair[0], pair[1], []string{"app"}, false)
+		got, err := Query(db, pair[0], pair[1], "user", []string{"app"}, false)
 		if err != nil {
 			t.Fatalf("%s: Query returned error: %v", name, err)
 		}
@@ -88,7 +88,7 @@ func TestGetAccessSuccess(t *testing.T) {
 	db := testDB(t)
 	seedFixture(t, db)
 
-	got, err := Query(db, "100001", "test_user", []string{"app"}, false)
+	got, err := Query(db, "100001", "test_user", "user", []string{"app"}, false)
 	if err != nil {
 		t.Fatalf("Query returned error: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestGetAccessMultipleApps(t *testing.T) {
 	seedFixture(t, db)
 	addSecondApp(t, db)
 
-	got, err := Query(db, "100001", "test_user", []string{"app", "cost-management"}, false)
+	got, err := Query(db, "100001", "test_user", "user", []string{"app", "cost-management"}, false)
 	if err != nil {
 		t.Fatalf("Query returned error: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestGetAccessExactMatchOnly(t *testing.T) {
 	addSecondApp(t, db)
 
 	for _, apps := range [][]string{{"cost"}, {"cost-management:aws"}, {"App"}} {
-		got, err := Query(db, "100001", "test_user", apps, false)
+		got, err := Query(db, "100001", "test_user", "user", apps, false)
 		if err != nil {
 			t.Fatalf("Query(%v) returned error: %v", apps, err)
 		}
@@ -156,7 +156,7 @@ func TestGetAccessExactMatchOnly(t *testing.T) {
 		}
 	}
 
-	got, err := Query(db, "100001", "test_user", []string{"cost-management"}, false)
+	got, err := Query(db, "100001", "test_user", "user", []string{"cost-management"}, false)
 	if err != nil {
 		t.Fatalf("Query returned error: %v", err)
 	}
@@ -196,7 +196,7 @@ func TestGetAccessIncludesPublicPlatformDefault(t *testing.T) {
 		(SELECT id FROM policies WHERE uuid='pol-pub'),
 		(SELECT id FROM roles WHERE uuid='r-pub'))`)
 
-	got, err := Query(db, "100001", "test_user", []string{"rbac"}, false)
+	got, err := Query(db, "100001", "test_user", "user", []string{"rbac"}, false)
 	if err != nil {
 		t.Fatalf("Query: %v", err)
 	}
@@ -235,7 +235,7 @@ func TestGetAccessIncludesAdminDefaultForOrgAdmin(t *testing.T) {
 		(SELECT id FROM policies WHERE uuid='pol-ad'),
 		(SELECT id FROM roles WHERE uuid='r-ad'))`)
 
-	if got, err := Query(db, "100001", "test_user", []string{"cost-management"}, false); err != nil {
+	if got, err := Query(db, "100001", "test_user", "user", []string{"cost-management"}, false); err != nil {
 		t.Fatal(err)
 	} else {
 		for _, e := range got {
@@ -244,7 +244,7 @@ func TestGetAccessIncludesAdminDefaultForOrgAdmin(t *testing.T) {
 			}
 		}
 	}
-	got, err := Query(db, "100001", "test_user", []string{"cost-management"}, true)
+	got, err := Query(db, "100001", "test_user", "user", []string{"cost-management"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestAccessForInactivePrincipal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := Query(db, "100001", "test_user", []string{"app"}, false)
+	got, err := Query(db, "100001", "test_user", "user", []string{"app"}, false)
 	if err != nil {
 		t.Fatalf("Query: %v", err)
 	}
