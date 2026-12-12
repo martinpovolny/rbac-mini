@@ -1,6 +1,6 @@
 # rbac-mini
 
-[![CI](https://github.com/martinpovolny/rbac-mini/actions/workflows/ci.yml/badge.svg)](https://github.com/martinpovolny/rbac-mini/actions/workflows/ci.yml)
+[![CI](https://github.com/project-koku/rbac-mini/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/project-koku/rbac-mini/actions/workflows/ci.yml?query=branch%3Amain)
 
 A minimal implementation of the subset of **RBAC v1** needed for **koku on-prem**,
 with minimal footprint and maintenance cost.
