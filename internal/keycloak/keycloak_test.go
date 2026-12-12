@@ -557,7 +557,7 @@ func TestBootstrapServiceAccountSurvivesPrune(t *testing.T) {
 		t.Errorf("principals = %v, want alice from Keycloak", got)
 	}
 
-	gotAccess, err := access.Query(db, "100001", "cost-mgmt-operator", []string{"sources"}, false)
+	gotAccess, err := access.Query(db, "100001", "cost-mgmt-operator", "service-account", []string{"sources"}, false)
 	if err != nil {
 		t.Fatalf("access: %v", err)
 	}

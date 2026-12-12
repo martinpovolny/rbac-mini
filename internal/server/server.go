@@ -360,9 +360,10 @@ func (s *Server) handleAccess(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Admin username override takes precedence over the identity header.
-	principal := user.Username
+	// The override names the principal explicitly, so it may be of either type.
+	principal, principalType := user.Username, user.PrincipalType()
 	if override := strings.ToLower(strings.TrimSpace(q.Get("username"))); override != "" && user.Admin {
-		principal = override
+		principal, principalType = override, access.AnyPrincipalType
 	}
 
 	orderBy := q.Get("order_by")
@@ -393,7 +394,7 @@ func (s *Server) handleAccess(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	entries, err := access.Query(s.db, user.OrgID, principal, apps, user.Admin)
+	entries, err := access.Query(s.db, user.OrgID, principal, principalType, apps, user.Admin)
 	if err != nil {
 		writeStoreError(w, err)
 		return

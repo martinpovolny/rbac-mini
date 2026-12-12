@@ -253,6 +253,11 @@ func TestRBACServiceAccountWithGrant(t *testing.T) {
 	db := testdb.Open(t)
 	seedAccess(t, db)
 	grantRBAC(t, db, "service-account-svc-1", false, "rbac:group:read")
+	// Service-account principals are stored with their own type; a
+	// ServiceAccount identity resolves only those.
+	if _, err := db.Exec(`UPDATE principals SET type='service-account' WHERE username='service-account-svc-1'`); err != nil {
+		t.Fatal(err)
+	}
 	s := New(db)
 	header := mintServiceAccount(t, "100001", "svc-1")
 	if rec := send(t, s, "GET", "/api/rbac/v1/groups/", header, ""); rec.Code != http.StatusOK {

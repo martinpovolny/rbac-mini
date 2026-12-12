@@ -13,7 +13,8 @@ func TestBootstrapServiceAccountCanReceiveAdditionalRoles(t *testing.T) {
 	if err := seed.Seed(s.db); err != nil {
 		t.Fatal(err)
 	}
-	const reporterName = "cost-mgmt-operator"
+	const reporterClient = "cost-mgmt-operator"
+	const reporterName = "service-account-" + reporterClient
 	bootstrap := func(org, username string) {
 		t.Helper()
 		if err := seed.Bootstrap(s.db, org, "1111111", []string{username}); err != nil {
@@ -23,7 +24,7 @@ func TestBootstrapServiceAccountCanReceiveAdditionalRoles(t *testing.T) {
 	bootstrap("100001", reporterName)
 	bootstrap("100002", "foreign-reporter")
 
-	reporter := mint(t, "100001", reporterName, false)
+	reporter := mintServiceAccount(t, "100001", reporterClient)
 	request := func(method, path, header, body string, status int) string {
 		t.Helper()
 		rec := send(t, s, method, path, header, body)
@@ -53,7 +54,7 @@ func TestBootstrapServiceAccountCanReceiveAdditionalRoles(t *testing.T) {
 	const groupFilter = "/api/rbac/v1/groups/?service_account="
 	checkGroups := func(wantExtra bool) {
 		t.Helper()
-		groups := request(http.MethodGet, groupFilter+"COST-MGMT-OPERATOR", admin, "", http.StatusOK)
+		groups := request(http.MethodGet, groupFilter+"SERVICE-ACCOUNT-COST-MGMT-OPERATOR", admin, "", http.StatusOK)
 		if !strings.Contains(groups, "Cost Management reporting service accounts") || strings.Contains(groups, "groupA") ||
 			strings.Contains(groups, "Extra reporting access") != wantExtra {
 			t.Fatalf("unexpected groups for service account: %s", groups)
@@ -80,7 +81,7 @@ func TestBootstrapServiceAccountCanReceiveAdditionalRoles(t *testing.T) {
 	request(http.MethodPost, serviceMembers, reporter, body, http.StatusForbidden)
 	grantRBAC(t, s.db, "group-delegate", false, "rbac:group:write", "rbac:principal:write")
 	request(http.MethodPost, serviceMembers, mint(t, "100001", "group-delegate", false), body, http.StatusForbidden)
-	request(http.MethodPost, serviceMembers, admin, `{"usernames":["cost-mgmt-operator","foreign-reporter"]}`, http.StatusNotFound)
+	request(http.MethodPost, serviceMembers, admin, `{"usernames":["`+reporterName+`","foreign-reporter"]}`, http.StatusNotFound)
 	request(http.MethodPost, serviceMembers, admin, `{"usernames":["test_user"]}`, http.StatusNotFound)
 	checkAccess(false)
 

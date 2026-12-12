@@ -27,8 +27,16 @@ type Entry struct {
 	Unconditional bool `json:"-"`
 }
 
+// AnyPrincipalType lets Query resolve a principal of either type. Use it only
+// when the caller names the principal explicitly (the org admin username
+// override), never for the caller's own identity.
+const AnyPrincipalType = ""
+
 // Query returns the access list for username in orgID filtered to the given
-// applications (exact match; empty means all applications). Unknown principal
+// applications (exact match; empty means all applications). principalType
+// ("user" or "service-account") must match the principal's stored type, so a
+// User identity cannot resolve a service account of the same name, or the
+// reverse; AnyPrincipalType skips that check. Unknown principal
 // or tenant yields an empty list and no error (koku maps [] to deny).
 // Inactive principals (is_active=0) also yield an empty list so a stale JWT
 // cannot keep grants after Keycloak marks the user disabled.
@@ -40,10 +48,14 @@ type Entry struct {
 // Portable SQL only: no DISTINCT ON, no JSON operators, ? placeholders
 // (rebind to $n for Postgres at the call site). attribute_filter is selected
 // as text and decoded in Go.
-func Query(db *store.DB, orgID, username string, applications []string, isOrgAdmin bool) ([]Entry, error) {
+func Query(db *store.DB, orgID, username, principalType string, applications []string, isOrgAdmin bool) ([]Entry, error) {
 	placeholders := ""
 	if len(applications) > 0 {
 		placeholders = " AND p.application IN (" + strings.Repeat("?,", len(applications)-1) + "?)"
+	}
+	typeClause := ""
+	if principalType != AnyPrincipalType {
+		typeClause = " AND pr.type = ?"
 	}
 	adminClause := ""
 	if isOrgAdmin {
@@ -68,10 +80,13 @@ JOIN roles r ON r.id = prl.role_id
 JOIN access a ON a.role_id = r.id
 JOIN permissions p ON p.id = a.permission_id
 LEFT JOIN resource_definitions rd ON rd.access_id = a.id
-WHERE t.org_id = ? AND pr.username = ? AND pr.is_active = 1` + placeholders + `
+WHERE t.org_id = ? AND pr.username = ? AND pr.is_active = 1` + typeClause + placeholders + `
 ORDER BY p.permission`
-	args := make([]any, 0, len(applications)+2)
+	args := make([]any, 0, len(applications)+3)
 	args = append(args, orgID, strings.ToLower(username))
+	if principalType != AnyPrincipalType {
+		args = append(args, principalType)
+	}
 	for _, app := range applications {
 		args = append(args, app)
 	}

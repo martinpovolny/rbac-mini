@@ -28,7 +28,7 @@
           {
             "name": "username",
             "in": "query",
-            "description": "Unique username of the principal to obtain access for (only available for admins, and if supplied, takes precedence over the identity header).",
+            "description": "Unique username of the principal to obtain access for (only available for admins, and if supplied, takes precedence over the identity header). It may name a user or a service account. Without it, the principal's type must match the identity type: a User identity never resolves a service account, nor the reverse.",
             "required": false,
             "schema": {
               "type": "string"
