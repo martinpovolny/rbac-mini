@@ -13,7 +13,7 @@ deliberately left out.
 
 ## What it implements
 
-All under `/api/rbac/v1/` ([interactive ReDoc](https://redocly.github.io/redoc/?url=https://raw.githubusercontent.com/martinpovolny/rbac-mini/master/doc/openapi.v1-subset.json), live from [doc/openapi.v1-subset.json](doc/openapi.v1-subset.json) on main):
+All under `/api/rbac/v1/` ([interactive ReDoc](https://redocly.github.io/redoc/?url=https://raw.githubusercontent.com/project-koku/rbac-mini/main/doc/openapi.v1-subset.json), live from [doc/openapi.v1-subset.json](doc/openapi.v1-subset.json) on main):
 
 | Endpoint | Used by |
 |---|---|
@@ -88,7 +88,7 @@ internal/testdb/  per-test isolated DBs (SQLite :memory: or fresh PG database)
 * [What koku needs](doc/KOKU-NEEDS.md) — the exact call contract, permission vocabulary, and koku-side mapping rules
 * [SPEC](doc/SPEC.md) — scope, API contract, portable-SQL rules, acceptance criteria
 * [ERD](doc/ERD.md) — mermaid ER diagram of the 10-table schema
-* [OpenAPI subset](doc/openapi.v1-subset.json) (+ [live ReDoc](https://redocly.github.io/redoc/?url=https://raw.githubusercontent.com/martinpovolny/rbac-mini/master/doc/openapi.v1-subset.json))
+* [OpenAPI subset](doc/openapi.v1-subset.json) (+ [live ReDoc](https://redocly.github.io/redoc/?url=https://raw.githubusercontent.com/project-koku/rbac-mini/main/doc/openapi.v1-subset.json))
 * [Findings](doc/FINDINGS.md) — investigation notes (Celery, cross-account, entrypoint, operator contract, Keycloak sync, seeds, UI surface)
 * [Operator swap](doc/OPERATOR-SWAP.md) — embed model (`backend: go` → operator image) and rollout deltas
 * [Live-cluster test](doc/LIVE-CLUSTER-TEST.md) — CRC runbook (historical + embed note), evidence, rollback caveats
