@@ -382,6 +382,19 @@ func RemoveMembers(db *store.DB, orgID, groupUUID string, usernames []string) er
 
 // ChangeMembers updates a tenant group's membership for one principal type.
 func ChangeMembers(db *store.DB, orgID, groupUUID, principalType string, usernames []string, add bool) error {
+	return ChangeMembersBatch(db, orgID, groupUUID,
+		[]MemberChange{{PrincipalType: principalType, Usernames: usernames}}, add)
+}
+
+// MemberChange names the principals of one type to add or remove.
+type MemberChange struct {
+	PrincipalType string
+	Usernames     []string
+}
+
+// ChangeMembersBatch applies membership changes for several principal types
+// in one transaction: either every change applies or none does.
+func ChangeMembersBatch(db *store.DB, orgID, groupUUID string, changes []MemberChange, add bool) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -389,10 +402,10 @@ func ChangeMembers(db *store.DB, orgID, groupUUID, principalType string, usernam
 	defer func() { _ = tx.Rollback() }()
 
 	var groupID int64
-	var pd, admin int
-	if err := tx.QueryRow(`SELECT g.id, g.platform_default, g.admin_default FROM groups g
+	var pd, admin, system int
+	if err := tx.QueryRow(`SELECT g.id, g.platform_default, g.admin_default, g.system FROM groups g
 		JOIN tenants t ON t.id = g.tenant_id
-		WHERE g.uuid = ? AND t.org_id = ?`, groupUUID, orgID).Scan(&groupID, &pd, &admin); err != nil {
+		WHERE g.uuid = ? AND t.org_id = ?`, groupUUID, orgID).Scan(&groupID, &pd, &admin, &system); err != nil {
 		return err
 	}
 	action := "REMOVE"
@@ -402,12 +415,28 @@ func ChangeMembers(db *store.DB, orgID, groupUUID, principalType string, usernam
 	if pd != 0 {
 		return ErrProtected{Action: action, Kind: "platform_default"}
 	}
-	if principalType == "service-account" && admin != 0 && add {
-		return ErrProtected{Action: action, Kind: "admin_default"}
+	for _, change := range changes {
+		if change.PrincipalType == "service-account" && admin != 0 && add {
+			return ErrProtected{Action: action, Kind: "admin_default"}
+		}
 	}
+	// Upstream refuses principal changes on system groups. Bootstrap and
+	// Keycloak sync manage those memberships directly, not through here.
+	if system != 0 {
+		return ErrProtected{Action: action, Kind: "system"}
+	}
+	for _, change := range changes {
+		if err := changeMembersTx(tx, orgID, groupID, change, add); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func changeMembersTx(tx *store.Tx, orgID string, groupID int64, change MemberChange, add bool) error {
 	lowered := map[string]bool{}
 	var distinct []string
-	for _, u := range usernames {
+	for _, u := range change.Usernames {
 		u = strings.ToLower(u)
 		if !lowered[u] {
 			lowered[u] = true
@@ -418,7 +447,7 @@ func ChangeMembers(db *store.DB, orgID, groupUUID, principalType string, usernam
 		return nil
 	}
 	placeholders := make([]string, 0, len(distinct))
-	args := []any{orgID, principalType}
+	args := []any{orgID, change.PrincipalType}
 	for _, u := range distinct {
 		placeholders = append(placeholders, "?")
 		args = append(args, u)
@@ -466,7 +495,7 @@ func ChangeMembers(db *store.DB, orgID, groupUUID, principalType string, usernam
 			}
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 type ErrProtected struct{ Action, Kind string }
