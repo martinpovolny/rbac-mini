@@ -235,9 +235,10 @@ transaction); the read path takes no locks.
 Placeholder policy: write queries once with `?` placeholders and rebind to
 `$n` for Postgres (e.g. `sqlx.Rebind`), so the same query text runs on both.
 
-Seed data: `public` tenant + `Cost Administrator` (`cost-management:*:*`)
-and `Sources administrator`, both `admin_default`, plus the public
-`Default admin access` group that links them (Django's `seed_group()`
+Seed data: `public` tenant + `Cost Administrator` (`cost-management:*:*`),
+`Sources administrator` (`sources:*:*`) and `RBAC Administrator`
+(`rbac:*:*`, upstream's User Access administrator), all `admin_default`, plus
+the public `Default admin access` group that links them (Django's `seed_group()`
 parity, so an org admin gets access without explicit membership), and the
 granular permission catalog the role wizard lists. Same permission strings
 as [operator/internal/resources/rbac_seed/data/*.json](https://github.com/project-koku/koku-service-operator/tree/main/internal/resources/rbac_seed/data/).
@@ -363,10 +364,13 @@ identity still answers 401.
 Delegation: custom roles cannot carry `rbac:*` permissions
 (`ROLE_CREATE_ALLOW_LIST`), so seed ships two system roles an org admin binds
 to a group: **RBAC Administrator** (`rbac:*:*`) and **RBAC Principal Viewer**
-(`rbac:principal:read`). Neither is `admin_default` or `platform_default`, so
-by default only org admins can read or change RBAC data (ordinary users still
-get their own `/access/`). Upstream's platform-default `rbac:principal:read`
-is deliberately not seeded.
+(`rbac:principal:read`). RBAC Administrator is also `admin_default`, as
+upstream's User Access administrator is: org admins pass every check above
+anyway, and listing `rbac:*:*` in their `/access/` is what the RBAC UI's route
+guards check. RBAC Principal Viewer is neither `admin_default` nor
+`platform_default`, so by default only org admins can read or change RBAC data
+(ordinary users still get their own `/access/`). Upstream's platform-default
+`rbac:principal:read` is deliberately not seeded.
 
 Operator test fixtures: the operator's gateway suite
 (`suites/auth/test_rbac_gateway.py`, bootstrap in `rbac_bootstrap_scripts.py`)

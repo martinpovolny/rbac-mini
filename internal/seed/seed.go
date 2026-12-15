@@ -10,7 +10,8 @@ import (
 
 // adminRoles is the on-prem seed set (mirrors the operator
 // rbac_seed/data/*.roles.json admin_default roles koku needs:
-// cost-management for the UI/API, sources for the Integrations tab).
+// cost-management for the UI/API, sources for the Integrations tab, rbac for
+// the User Access pages).
 // These attach to public "Default admin access" via seedDefaultAdminGroup.
 // description matches operator JSON for the UI Roles table column.
 var adminRoles = []struct{ name, permission, description string }{
@@ -23,6 +24,15 @@ var adminRoles = []struct{ name, permission, description string }{
 		name:        "Sources administrator",
 		permission:  "sources:*:*",
 		description: "Perform any available operation on any source.",
+	},
+	// Upstream's "User Access administrator" parity: org admins already pass
+	// every RBAC API check (SPEC §6.1), and listing rbac:*:* in their /access/
+	// lets the RBAC UI show the User Access pages. An org admin can also bind
+	// the role to a group to delegate RBAC administration.
+	{
+		name:        "RBAC Administrator",
+		permission:  "rbac:*:*",
+		description: "Perform any available operation on RBAC roles, groups and principals.",
 	},
 }
 
@@ -51,15 +61,9 @@ var packagedRoles = []struct {
 			"cost-management:settings:read",
 		},
 	},
-	// Delegated RBAC administration (see SPEC "Authorization"). Not
-	// admin_default or platform_default: nobody holds these until an org admin
-	// binds them to a group.
-	{
-		name:        "RBAC Administrator",
-		displayName: "RBAC Administrator",
-		description: "Perform any available operation on RBAC roles, groups and principals.",
-		permissions: []string{"rbac:*:*"},
-	},
+	// Delegated read-only IAM access (see SPEC "Authorization"). Not
+	// admin_default or platform_default: nobody holds it until an org admin
+	// binds it to a group. RBAC Administrator is in adminRoles.
 	{
 		name:        "RBAC Principal Viewer",
 		displayName: "RBAC Principal Viewer",
