@@ -256,7 +256,7 @@ rows seeded before a flag existed (the code issues an `UPDATE` after
 principals for an org: tenant + `Cost Management reporting service accounts` group with **Sources
 administrator** (`sources:*:*`) ensured and any leftover **Cost Administrator**
 bind removed. Principals are stored as `type=service-account` so Keycloak sync
-prune (which deletes orphan `type=user` rows) cannot remove gateway usernames
+prune (which deletes orphan `type=user` rows) cannot remove service accounts
 such as `service-account-cost-management-operator` that never appear in Keycloak's usable user list.
 Only a `ServiceAccount` identity resolves these principals (see `/access/`)
 ([COST-8231](https://redhat.atlassian.net/browse/COST-8231)). Rerunning bootstrap
@@ -273,14 +273,14 @@ On-prem User Access lists these accounts with `GET /principals/?type=service-acc
 or `type=all`. For additional roles, an org admin adds the service account to
 an ordinary group that carries those roles. Use
 `POST /groups/{uuid}/principals/?principal_type=service-account` with
-`{"usernames":["cost-mgmt-operator"]}`. To remove members, `DELETE` takes
+`{"usernames":["service-account-cost-management-operator"]}`. To remove members, `DELETE` takes
 upstream's comma-separated `usernames=` and `service-accounts=` query
 parameters and answers 204; both kinds change in one transaction. Without
 those parameters it reads the same body as `POST`, of one `principal_type`.
 The group member list supports the same principal type and an optional
 `principal_username` filter: a case-insensitive substring of the username,
 for users and service accounts. Selecting the service account
-in Users opens Groups with `GET /groups/?service_account=cost-mgmt-operator`.
+in Users opens Groups with `GET /groups/?service_account=service-account-cost-management-operator`.
 The exact gateway username filter returns the tenant groups with that
 service account as an explicit member.
 

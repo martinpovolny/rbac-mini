@@ -283,8 +283,9 @@ const (
 // Bootstrap wires an org for on-prem CMMO / service-account use: tenant +
 // reporting group carrying the seeded Sources administrator role + one
 // principal per username. Principals are type=service-account so Keycloak
-// sync prune (which only deletes type=user) cannot remove them: gateway
-// usernames like cost-mgmt-operator are not Keycloak users. Idempotent; a
+// sync prune (which only deletes type=user) cannot remove them: service
+// accounts like service-account-cost-management-operator are not in Keycloak's
+// user list. Idempotent; a
 // re-run removes any leftover Cost Administrator bind on this policy and
 // ensures Sources administrator is present (COST-8231). Other roles an admin
 // attached via the group roles API are left alone. Empty / whitespace-only

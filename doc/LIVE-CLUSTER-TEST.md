@@ -236,9 +236,14 @@ spec:
 
 Prerequisites that were needed:
 
-* A `cost-mgmt-operator` principal in rbac-mini bound to **Sources
-  administrator** (gateway username; not Keycloak `service-account-*`). Prefer
-  `rbac-mini bootstrap --org … --users cost-mgmt-operator` ([COST-8231](https://redhat.atlassian.net/browse/COST-8231)).
+* A CMMO principal in rbac-mini bound to **Sources administrator**. At the
+  time of this run that was the gateway username `cost-mgmt-operator`
+  ([COST-8231](https://redhat.atlassian.net/browse/COST-8231)). Since
+  [COST-8706](https://redhat.atlassian.net/browse/COST-8706) it is the typed
+  service account `service-account-<clientId>` (for example
+  `service-account-cost-management-operator`), which the operator bootstraps
+  from `spec.rbac.reportingClients`. By hand:
+  `rbac-mini bootstrap --org … --users service-account-cost-management-operator`.
   Do **not** rely on Keycloak `org-admin` on the CMMO SA for least-privilege.
 * The gateway must accept the Keycloak token and mint `x-rh-identity` for it.
 * Object storage: the MinIO community image is no longer pullable, so the
