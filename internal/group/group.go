@@ -516,10 +516,10 @@ func Update(db *store.DB, orgID, uuid, name, description string, setDescription 
 		return Group{}, ErrReservedName{Name: name}
 	}
 	var id int64
-	var pd, ad int
-	if err := db.QueryRow(`SELECT g.id, g.platform_default, g.admin_default FROM groups g
+	var pd, ad, sys int
+	if err := db.QueryRow(`SELECT g.id, g.platform_default, g.admin_default, g.system FROM groups g
 		JOIN tenants t ON t.id = g.tenant_id
-		WHERE g.uuid = ? AND t.org_id = ?`, uuid, orgID).Scan(&id, &pd, &ad); err != nil {
+		WHERE g.uuid = ? AND t.org_id = ?`, uuid, orgID).Scan(&id, &pd, &ad, &sys); err != nil {
 		return Group{}, err
 	}
 	if pd != 0 {
@@ -527,6 +527,11 @@ func Update(db *store.DB, orgID, uuid, name, description string, setDescription 
 	}
 	if ad != 0 {
 		return Group{}, fmt.Errorf("default admin access cannot be modified")
+	}
+	// Upstream protect_special_groups("update") refuses system groups, such as
+	// the reporting bootstrap group the operator manages.
+	if sys != 0 {
+		return Group{}, ErrProtected{Action: "UPDATE", Kind: "system"}
 	}
 	if setDescription {
 		if _, err := db.Exec(`UPDATE groups SET name=?, description=?, modified=? WHERE id=?`,
@@ -552,10 +557,10 @@ func mapUnique(err error, name string) error {
 // Delete removes a custom group (memberships cascade).
 func Delete(db *store.DB, orgID, uuid string) error {
 	var id int64
-	var pd, ad int
-	if err := db.QueryRow(`SELECT g.id, g.platform_default, g.admin_default FROM groups g
+	var pd, ad, sys int
+	if err := db.QueryRow(`SELECT g.id, g.platform_default, g.admin_default, g.system FROM groups g
 		JOIN tenants t ON t.id = g.tenant_id
-		WHERE g.uuid = ? AND t.org_id = ?`, uuid, orgID).Scan(&id, &pd, &ad); err != nil {
+		WHERE g.uuid = ? AND t.org_id = ?`, uuid, orgID).Scan(&id, &pd, &ad, &sys); err != nil {
 		return err
 	}
 	if pd != 0 {
@@ -563,6 +568,11 @@ func Delete(db *store.DB, orgID, uuid string) error {
 	}
 	if ad != 0 {
 		return ErrProtected{Action: "DELETE", Kind: "admin_default"}
+	}
+	// Upstream protect_special_groups("delete") refuses system groups. Deleting
+	// the reporting bootstrap group would drop the reporting clients' grants.
+	if sys != 0 {
+		return ErrProtected{Action: "DELETE", Kind: "system"}
 	}
 	_, err := db.Exec(`DELETE FROM groups WHERE id=?`, id)
 	return err

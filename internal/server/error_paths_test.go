@@ -161,3 +161,37 @@ func TestMissingGroupAndRoleDetail(t *testing.T) {
 func TestGroupRolesWriteErrorSkipsUnexpected500(t *testing.T) {
 	t.Skip("500/unexpected path in groupRolesWriteError requires a broken DB/driver; cannot trigger without production changes")
 }
+
+// TestSystemGroupWritesProtected: like upstream protect_special_groups, a
+// system group (for example the reporting bootstrap group) cannot be renamed
+// or deleted through the API, and it survives both attempts.
+func TestSystemGroupWritesProtected(t *testing.T) {
+	s, header := testServerSeeded(t)
+	if _, err := s.db.Exec(`INSERT INTO groups(uuid, name, system, tenant_id) VALUES('g-sys','Reporting',1,
+		(SELECT id FROM tenants WHERE org_id='100001'))`); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodPut, "/api/rbac/v1/groups/g-sys/",
+		strings.NewReader(`{"name":"Renamed"}`))
+	req.Header.Set("X-Rh-Identity", header)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "UPDATE cannot be performed on system groups") {
+		t.Fatalf("update system group: status = %d body %s, want 400 + system wording", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodDelete, "/api/rbac/v1/groups/g-sys/", nil)
+	req.Header.Set("X-Rh-Identity", header)
+	rec = httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "DELETE cannot be performed on system groups") {
+		t.Fatalf("delete system group: status = %d body %s, want 400 + system wording", rec.Code, rec.Body.String())
+	}
+
+	var name string
+	if err := s.db.QueryRow(`SELECT name FROM groups WHERE uuid='g-sys'`).Scan(&name); err != nil || name != "Reporting" {
+		t.Fatalf("system group after writes: name=%q err=%v, want unchanged", name, err)
+	}
+}
