@@ -320,5 +320,5 @@ by construction.
    `rbac-mini migrate && rbac-mini seed && rbac-mini bootstrap --org … --users …`.
    Bootstrap ensures **Sources administrator**, strips leftover **Cost
    Administrator**, and creates `type=service-account` principals so Keycloak
-   sync prune cannot remove gateway usernames such as `cost-mgmt-operator`
+   sync prune cannot remove service accounts such as `service-account-cost-management-operator`
    ([COST-8231](https://redhat.atlassian.net/browse/COST-8231)).
