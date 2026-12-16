@@ -920,16 +920,42 @@ func (s *Server) handleGroupRoles(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// groupMembersBody parses {usernames: [...]} member payloads.
+// groupMembersBody parses member payloads: upstream's
+// {"principals": [{"username": ...}]} (what rbac-ui sends for users) or the
+// earlier {"usernames": [...]}. Upstream adds service accounts with
+// {"principals": [{"clientId": ...}]}; Mini stores them by username, so those
+// entries are rejected with a pointer to the usernames form instead of being
+// dropped. A body that names no principal is a 400, not a silent no-op.
 func groupMembersBody(w http.ResponseWriter, r *http.Request) ([]string, bool) {
 	var body struct {
-		Usernames []string `json:"usernames"`
+		Usernames  []string `json:"usernames"`
+		Principals []struct {
+			Username string `json:"username"`
+			ClientID string `json:"clientId"`
+		} `json:"principals"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return nil, false
 	}
-	return body.Usernames, true
+	usernames := append([]string(nil), body.Usernames...)
+	for _, p := range body.Principals {
+		if p.ClientID != "" {
+			writeError(w, http.StatusBadRequest,
+				`service accounts are added by username: send {"usernames": [...]} with principal_type=service-account`)
+			return nil, false
+		}
+		if p.Username == "" {
+			writeError(w, http.StatusBadRequest, "each principal needs a username")
+			return nil, false
+		}
+		usernames = append(usernames, p.Username)
+	}
+	if len(usernames) == 0 {
+		writeError(w, http.StatusBadRequest, "no principals given")
+		return nil, false
+	}
+	return usernames, true
 }
 
 func groupMembersError(w http.ResponseWriter, err error) {

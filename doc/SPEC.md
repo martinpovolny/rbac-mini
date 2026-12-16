@@ -152,6 +152,12 @@ except where noted:
 * `POST /groups/{uuid}/principals/` with an unknown username → `404`
   (was `400`; upstream returns `404`, `management/group/view.py`).
   Lookups are scoped to the tenant and requested principal type (§3).
+* `POST /groups/{uuid}/principals/` takes upstream's
+  `{"principals":[{"username":"..."}]}` body, which rbac-ui sends for users,
+  as well as the earlier `{"usernames":[...]}`. Mini adds service accounts by
+  username with `principal_type=service-account`, so a principal given by
+  `clientId` (upstream's service-account form) → `400` naming that form. A
+  body that names no principal → `400` (was `200` with nothing added).
 * Store-unreachable / timeout → `503` on every API handler instead of `500`.
   This is a deliberate improvement over Django, which has no such split.
   `GET /access/` therefore answers `503` (koku: `5xx` → `424`), never a
