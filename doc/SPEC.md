@@ -152,6 +152,12 @@ except where noted:
 * `POST /groups/{uuid}/principals/` with an unknown username → `404`
   (was `400`; upstream returns `404`, `management/group/view.py`).
   Lookups are scoped to the tenant and requested principal type (§3).
+* `POST /groups/{uuid}/principals/` takes upstream's
+  `{"principals":[{"username":"..."}]}` body, which rbac-ui sends for users,
+  as well as the earlier `{"usernames":[...]}`. Mini adds service accounts by
+  username with `principal_type=service-account`, so a principal given by
+  `clientId` (upstream's service-account form) → `400` naming that form. A
+  body that names no principal → `400` (was `200` with nothing added).
 * Store-unreachable / timeout → `503` on every API handler instead of `500`.
   This is a deliberate improvement over Django, which has no such split.
   `GET /access/` therefore answers `503` (koku: `5xx` → `424`), never a
@@ -235,9 +241,10 @@ transaction); the read path takes no locks.
 Placeholder policy: write queries once with `?` placeholders and rebind to
 `$n` for Postgres (e.g. `sqlx.Rebind`), so the same query text runs on both.
 
-Seed data: `public` tenant + `Cost Administrator` (`cost-management:*:*`)
-and `Sources administrator`, both `admin_default`, plus the public
-`Default admin access` group that links them (Django's `seed_group()`
+Seed data: `public` tenant + `Cost Administrator` (`cost-management:*:*`),
+`Sources administrator` (`sources:*:*`) and `RBAC Administrator`
+(`rbac:*:*`, upstream's User Access administrator), all `admin_default`, plus
+the public `Default admin access` group that links them (Django's `seed_group()`
 parity, so an org admin gets access without explicit membership), and the
 granular permission catalog the role wizard lists. Same permission strings
 as [operator/internal/resources/rbac_seed/data/*.json](https://github.com/project-koku/koku-service-operator/tree/main/internal/resources/rbac_seed/data/).
@@ -363,10 +370,13 @@ identity still answers 401.
 Delegation: custom roles cannot carry `rbac:*` permissions
 (`ROLE_CREATE_ALLOW_LIST`), so seed ships two system roles an org admin binds
 to a group: **RBAC Administrator** (`rbac:*:*`) and **RBAC Principal Viewer**
-(`rbac:principal:read`). Neither is `admin_default` or `platform_default`, so
-by default only org admins can read or change RBAC data (ordinary users still
-get their own `/access/`). Upstream's platform-default `rbac:principal:read`
-is deliberately not seeded.
+(`rbac:principal:read`). RBAC Administrator is also `admin_default`, as
+upstream's User Access administrator is: org admins pass every check above
+anyway, and listing `rbac:*:*` in their `/access/` is what the RBAC UI's route
+guards check. RBAC Principal Viewer is neither `admin_default` nor
+`platform_default`, so by default only org admins can read or change RBAC data
+(ordinary users still get their own `/access/`). Upstream's platform-default
+`rbac:principal:read` is deliberately not seeded.
 
 Operator test fixtures: the operator's gateway suite
 (`suites/auth/test_rbac_gateway.py`, bootstrap in `rbac_bootstrap_scripts.py`)

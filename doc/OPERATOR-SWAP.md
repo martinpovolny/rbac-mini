@@ -34,8 +34,8 @@ evidence from that era.
    `SYNC_ORG_ADMIN_SUBGROUP` (default `org-admin`). Single-org `--org` mode
    is kept for tests/ops.
    **Resolution (2026-11-19):** Closed for tracking; no Jira.
-2. **Seed parity**: rbac-mini seeds `Cost Administrator` + `Sources
-   administrator` (both `admin_default`), the public `Default admin access`
+2. **Seed parity**: rbac-mini seeds `Cost Administrator`, `Sources
+   administrator` and `RBAC Administrator` (all `admin_default`), the public `Default admin access`
    group, the granular cost-management/sources permission catalog the role
    wizard lists, and the packaged system roles below (operator-parity
    grants, not `admin_default`, not on Default admin access)
@@ -50,9 +50,9 @@ evidence from that era.
    | Cost Price List Administrator | packaged | [COST-8619](https://redhat.atlassian.net/browse/COST-8619) |
    | Cost Price List Viewer | packaged | [COST-8619](https://redhat.atlassian.net/browse/COST-8619) |
    | Cost OpenShift Viewer | packaged | `cost-management:openshift.cluster:*` — [COST-8184](https://redhat.atlassian.net/browse/COST-8184) |
-   | RBAC Administrator | packaged | `rbac:*:*`; delegates RBAC administration ([SPEC §6.1](SPEC.md)). Not in Django's seed |
+   | RBAC Administrator | `admin_default` | `rbac:*:*`; upstream's User Access administrator: org admins see it in `/access/` (the RBAC UI's route guards), and it delegates RBAC administration when bound to a group ([SPEC §6.1](SPEC.md)) |
    | RBAC Principal Viewer | packaged | `rbac:principal:read`; lets a group list users. Not in Django's seed |
-   | Default admin access (group) | `admin_default` | links the two admin_default roles only |
+   | Default admin access (group) | `admin_default` | links the three admin_default roles only |
 
    **Intentionally omitted:** Cost Cloud Viewer (cloud ingest is largely
    irrelevant on-prem). **Must not appear from Mini seed:** Django platform

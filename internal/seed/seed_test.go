@@ -78,9 +78,9 @@ func TestSeedCostAdministrator(t *testing.T) {
 		t.Errorf("cost-management:cost_model:read count = %d, err = %v, want 1", modelRead, err)
 	}
 
-	// Both roles carry admin_default, and the public "Default admin access"
-	// group links them (Django seed_group parity).
-	for _, name := range []string{"Cost Administrator", "Sources administrator"} {
+	// The admin roles carry admin_default, and the public "Default admin
+	// access" group links them (Django seed_group parity).
+	for _, name := range []string{"Cost Administrator", "Sources administrator", "RBAC Administrator"} {
 		var adminDefault int
 		if err := db.QueryRow(`SELECT admin_default FROM roles WHERE name=?`, name).Scan(&adminDefault); err != nil || adminDefault != 1 {
 			t.Errorf("role %q admin_default = %d, err = %v, want 1", name, adminDefault, err)
@@ -93,8 +93,8 @@ func TestSeedCostAdministrator(t *testing.T) {
 	var linked int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM policy_roles pr
 		JOIN policies p ON p.id = pr.policy_id
-		WHERE p.name='Default admin access'`).Scan(&linked); err != nil || linked != 2 {
-		t.Errorf("Default admin access roles = %d, err = %v, want 2", linked, err)
+		WHERE p.name='Default admin access'`).Scan(&linked); err != nil || linked != 3 {
+		t.Errorf("Default admin access roles = %d, err = %v, want 3", linked, err)
 	}
 	for _, q := range []string{
 		`SELECT created FROM roles WHERE name='Cost Administrator'`,
@@ -636,8 +636,8 @@ func TestSeedPackagedRoles(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM policy_roles pr
 		JOIN policies p ON p.id = pr.policy_id
 		JOIN tenants t ON t.id = p.tenant_id
-		WHERE p.name='Default admin access' AND t.tenant_name='public'`).Scan(&linked); err != nil || linked != 2 {
-		t.Errorf("Default admin access roles = %d, err = %v, want 2", linked, err)
+		WHERE p.name='Default admin access' AND t.tenant_name='public'`).Scan(&linked); err != nil || linked != 3 {
+		t.Errorf("Default admin access roles = %d, err = %v, want 3", linked, err)
 	}
 
 	if err := Seed(db); err != nil {
@@ -664,8 +664,8 @@ func TestSeedPackagedRoles(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM policy_roles pr
 		JOIN policies p ON p.id = pr.policy_id
 		JOIN tenants t ON t.id = p.tenant_id
-		WHERE p.name='Default admin access' AND t.tenant_name='public'`).Scan(&linked); err != nil || linked != 2 {
-		t.Errorf("after re-seed, Default admin access roles = %d, err = %v, want 2", linked, err)
+		WHERE p.name='Default admin access' AND t.tenant_name='public'`).Scan(&linked); err != nil || linked != 3 {
+		t.Errorf("after re-seed, Default admin access roles = %d, err = %v, want 3", linked, err)
 	}
 }
 
@@ -803,10 +803,11 @@ func TestSeedDoesNotCreateUnexpectedRoles(t *testing.T) {
 	}
 }
 
-// TestSeedRBACPermissionsAndRoles: the rbac application's permissions and the
-// two system roles an org admin assigns to delegate RBAC administration or
-// read-only IAM access. Neither role is admin_default or platform_default, so
-// nobody holds them until an admin binds them to a group.
+// TestSeedRBACPermissionsAndRoles: the rbac application's permissions and its
+// two system roles. RBAC Administrator is admin_default (upstream's User
+// Access administrator), so org admins see rbac:*:* in /access/ and the RBAC
+// UI shows the User Access pages. RBAC Principal Viewer is neither
+// admin_default nor platform_default: nobody holds it until an admin binds it.
 func TestSeedRBACPermissionsAndRoles(t *testing.T) {
 	db := testdb.Open(t)
 	if err := Seed(db); err != nil {
@@ -821,20 +822,24 @@ func TestSeedRBACPermissionsAndRoles(t *testing.T) {
 			t.Errorf("permission %s: count=%d err=%v, want 1", p, n, err)
 		}
 	}
-	want := map[string][]string{
-		"RBAC Administrator":    {"rbac:*:*"},
-		"RBAC Principal Viewer": {"rbac:principal:read"},
+	want := map[string]struct {
+		perms        []string
+		adminDefault int
+	}{
+		"RBAC Administrator":    {[]string{"rbac:*:*"}, 1},
+		"RBAC Principal Viewer": {[]string{"rbac:principal:read"}, 0},
 	}
-	for name, perms := range want {
+	for name, w := range want {
 		var system, adminDefault, platformDefault int
 		if err := db.QueryRow(`SELECT system, admin_default, platform_default FROM roles WHERE name=?`, name).
 			Scan(&system, &adminDefault, &platformDefault); err != nil {
 			t.Fatalf("role %q: %v", name, err)
 		}
-		if system != 1 || adminDefault != 0 || platformDefault != 0 {
-			t.Errorf("role %q system=%d admin_default=%d platform_default=%d, want 1/0/0", name, system, adminDefault, platformDefault)
+		if system != 1 || adminDefault != w.adminDefault || platformDefault != 0 {
+			t.Errorf("role %q system=%d admin_default=%d platform_default=%d, want 1/%d/0",
+				name, system, adminDefault, platformDefault, w.adminDefault)
 		}
-		for _, p := range perms {
+		for _, p := range w.perms {
 			var n int
 			if err := db.QueryRow(`SELECT COUNT(*) FROM access a JOIN roles r ON r.id=a.role_id
 				JOIN permissions pm ON pm.id=a.permission_id WHERE r.name=? AND pm.permission=?`, name, p).Scan(&n); err != nil || n != 1 {
@@ -844,5 +849,65 @@ func TestSeedRBACPermissionsAndRoles(t *testing.T) {
 	}
 	if err := Seed(db); err != nil {
 		t.Fatalf("re-seed must be idempotent: %v", err)
+	}
+}
+
+// TestSeedOrgAdminRBACAccess: an org admin with no group membership gets
+// rbac:*:* from /access/ (what the RBAC UI's route guards check); a regular
+// user in the same tenant gets no rbac grant.
+func TestSeedOrgAdminRBACAccess(t *testing.T) {
+	db := testdb.Open(t)
+	if err := Seed(db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO tenants(org_id, tenant_name, ready) VALUES('300003','acct3',1)`); err != nil {
+		t.Fatalf("tenant: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO principals(uuid, username, tenant_id)
+		SELECT 'pu-alice', 'alice', id FROM tenants WHERE org_id='300003'`); err != nil {
+		t.Fatalf("principal: %v", err)
+	}
+	adminAccess, err := access.Query(db, "300003", "alice", "user", []string{"rbac"}, true)
+	if err != nil {
+		t.Fatalf("admin Query: %v", err)
+	}
+	if len(adminAccess) != 1 || adminAccess[0].Permission != "rbac:*:*" {
+		t.Errorf("org admin rbac access = %v, want [rbac:*:*]", adminAccess)
+	}
+	userAccess, err := access.Query(db, "300003", "alice", "user", []string{"rbac"}, false)
+	if err != nil {
+		t.Fatalf("user Query: %v", err)
+	}
+	if len(userAccess) != 0 {
+		t.Errorf("regular user rbac access = %v, want none", userAccess)
+	}
+}
+
+// TestSeedUpgradesRBACAdministratorToAdminDefault: a database seeded before
+// RBAC Administrator was admin_default (flag 0, not on Default admin access)
+// is upgraded in place by the next seed, without a duplicate role.
+func TestSeedUpgradesRBACAdministratorToAdminDefault(t *testing.T) {
+	db := testdb.Open(t)
+	if err := Seed(db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE roles SET admin_default=0 WHERE name='RBAC Administrator'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DELETE FROM policy_roles WHERE role_id=(SELECT id FROM roles WHERE name='RBAC Administrator')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Seed(db); err != nil {
+		t.Fatalf("re-seed: %v", err)
+	}
+	var roles, adminDefault, linked int
+	if err := db.QueryRow(`SELECT COUNT(*), MAX(admin_default) FROM roles WHERE name='RBAC Administrator'`).
+		Scan(&roles, &adminDefault); err != nil || roles != 1 || adminDefault != 1 {
+		t.Errorf("RBAC Administrator rows=%d admin_default=%d err=%v, want 1/1", roles, adminDefault, err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM policy_roles pr JOIN policies p ON p.id=pr.policy_id
+		JOIN roles r ON r.id=pr.role_id WHERE p.name='Default admin access' AND r.name='RBAC Administrator'`).
+		Scan(&linked); err != nil || linked != 1 {
+		t.Errorf("RBAC Administrator on Default admin access = %d, err = %v, want 1", linked, err)
 	}
 }

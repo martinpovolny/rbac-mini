@@ -1394,6 +1394,33 @@ func TestGroupMemberManagement(t *testing.T) {
 	if code, body := postMembers(uuid, http.MethodPost, `{"usernames":["ghost"]}`); code != http.StatusNotFound || !strings.Contains(body, "not found") {
 		t.Errorf("unknown user: status = %d body %s, want 404 + not found", code, body)
 	}
+	// rbac-ui sends upstream's {"principals": [{"username": ...}]} body.
+	if code, body := postMembers(uuid, http.MethodDelete, `{"usernames":["test_user"]}`); code != http.StatusNoContent {
+		t.Fatalf("reset: status = %d (body: %s)", code, body)
+	}
+	if code, body := postMembers(uuid, http.MethodPost, `{"principals":[{"username":"test_user"}]}`); code != http.StatusOK {
+		t.Fatalf("add principals body: status = %d, want 200 (body: %s)", code, body)
+	}
+	if got, _ := members(uuid); len(got) != 1 || got[0] != "test_user" {
+		t.Fatalf("members after principals body = %v, want [test_user]", got)
+	}
+	if code, body := postMembers(uuid, http.MethodPost, `{"principals":[{"username":"ghost"}]}`); code != http.StatusNotFound {
+		t.Errorf("principals body, unknown user: status = %d body %s, want 404", code, body)
+	}
+	for _, tc := range []struct{ name, payload, want string }{
+		{"empty object", `{}`, "no principals given"},
+		{"empty usernames", `{"usernames":[]}`, "no principals given"},
+		{"empty principals", `{"principals":[]}`, "no principals given"},
+		{"principal without username", `{"principals":[{"email":"a@b.c"}]}`, "needs a username"},
+		{"service account by clientId", `{"principals":[{"clientId":"cmmo"}]}`, "principal_type=service-account"},
+	} {
+		if code, body := postMembers(uuid, http.MethodPost, tc.payload); code != http.StatusBadRequest || !strings.Contains(body, tc.want) {
+			t.Errorf("%s: status = %d body %s, want 400 + %q", tc.name, code, body, tc.want)
+		}
+	}
+	if got, _ := members(uuid); len(got) != 1 || got[0] != "test_user" {
+		t.Errorf("rejected bodies changed members: %v, want [test_user]", got)
+	}
 	if code, body := postMembers(uuid, http.MethodDelete, `{"usernames":["ghost"]}`); code != http.StatusNotFound || !strings.Contains(body, "not found") {
 		t.Errorf("remove unknown user: status = %d body %s, want 404 + not found", code, body)
 	}
