@@ -75,7 +75,7 @@ diagrams) is in the operator's
 * Valkey/Redis cache. Phase 1 = direct SQL on every request (no cache
   process). `ACCESS_CACHE_ENABLED` / `REDIS_*` envs are ignored (the operator
   no longer sets them); `cache.clear()` / `FLUSHALL` have no equivalent. Koku-side 300 s (`RBAC_CACHE_TIMEOUT`)
-  cache ([koku/middleware.py:380-393](https://github.com/project-koku/koku/blob/main/koku/koku/middleware.py#L380-L393)) absorbs the load. Add `go-redis` only
+  cache (`CACHES["rbac"]["TIMEOUT"]` in [koku/settings.py](https://github.com/project-koku/koku/blob/main/koku/koku/settings.py)) absorbs the load. Add `go-redis` only
   if load tests demand it, using existing key format
   `rbac::policy::tenant={org}::user={uuid}` ([management/cache.py:200-260](https://github.com/RedHatInsights/insights-rbac/blob/master/rbac/management/cache.py#L200-L260)).
   **Resolution (2026-11-19):** No rbac-side cache for now — pool fixed the Go
@@ -345,8 +345,14 @@ empty access (matches bootstrap behavior).
   `org-admin`; in rbac-go the value is the realm role, not the nested group
   the Django script logs), adds them to `SYNC_GROUP` when set (empty by
   default: principals only, access comes from the platform/admin default
-  groups), and `SYNC_PRUNE_ORPHANS` (default `true`) deletes stale `type=user`
-  rows. A 403 on the role lookup keeps the user sync and leaves
+  groups), and `SYNC_PRUNE_ORPHANS` (default `true`) deletes that tenant's `type=user`
+  rows that are no longer members. Pruning only runs for an org whose pass saw
+  at least one usable member (a username not starting with `service-account-`):
+  removing the last user from an `org-` group leaves the existing principals in
+  place, and a group that lost the prefix or its `org_id` attribute is not
+  visited at all. Don't rely on the sync to remove those users. Two `org-`
+  groups with the same `org_id` share one tenant, so the second pass prunes the
+  first group's users. A 403 on the role lookup keeps the user sync and leaves
   `is_org_admin` false. The Keycloak client needs the `realm-management`
   roles `view-users`, `query-users` and `view-realm`, and the `roles` and
   `kc-admin-api` client scopes; without the scopes Keycloak answers 401. TLS
