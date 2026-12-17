@@ -185,13 +185,15 @@ func ensureGroupPolicy(tx *store.Tx, groupID, tenantID int64, groupName string) 
 	return policyID, err
 }
 
-// AssignRoles grants roles to a group via its policy.
+// AssignRoles grants roles to a group via its policy. The roles of a system
+// group (the reporting bootstrap group) are managed by bootstrap and are
+// read-only here: they apply to every reporting client.
 func AssignRoles(db *store.DB, orgID, groupUUID string, roleUUIDs []string) error {
 	var groupID, tenantID int64
-	var pd, ad int
-	if err := db.QueryRow(`SELECT g.id, g.tenant_id, g.platform_default, g.admin_default FROM groups g
+	var pd, ad, sys int
+	if err := db.QueryRow(`SELECT g.id, g.tenant_id, g.platform_default, g.admin_default, g.system FROM groups g
 		JOIN tenants t ON t.id = g.tenant_id
-		WHERE g.uuid = ? AND t.org_id = ?`, groupUUID, orgID).Scan(&groupID, &tenantID, &pd, &ad); err != nil {
+		WHERE g.uuid = ? AND t.org_id = ?`, groupUUID, orgID).Scan(&groupID, &tenantID, &pd, &ad, &sys); err != nil {
 		return err
 	}
 	if pd != 0 {
@@ -199,6 +201,9 @@ func AssignRoles(db *store.DB, orgID, groupUUID string, roleUUIDs []string) erro
 	}
 	if ad != 0 {
 		return fmt.Errorf("default admin access cannot be modified")
+	}
+	if sys != 0 {
+		return ErrProtected{Action: "ADD ROLES", Kind: "system"}
 	}
 	roleIDs, err := resolveRoleIDs(db, orgID, roleUUIDs)
 	if err != nil {
@@ -231,10 +236,10 @@ func groupNameOf(tx *store.Tx, groupID int64) string {
 // RemoveRoles detaches roles from all of the group's policies.
 func RemoveRoles(db *store.DB, orgID, groupUUID string, roleUUIDs []string) error {
 	var groupID int64
-	var pd, ad int
-	if err := db.QueryRow(`SELECT g.id, g.platform_default, g.admin_default FROM groups g
+	var pd, ad, sys int
+	if err := db.QueryRow(`SELECT g.id, g.platform_default, g.admin_default, g.system FROM groups g
 		JOIN tenants t ON t.id = g.tenant_id
-		WHERE g.uuid = ? AND t.org_id = ?`, groupUUID, orgID).Scan(&groupID, &pd, &ad); err != nil {
+		WHERE g.uuid = ? AND t.org_id = ?`, groupUUID, orgID).Scan(&groupID, &pd, &ad, &sys); err != nil {
 		return err
 	}
 	if pd != 0 {
@@ -242,6 +247,9 @@ func RemoveRoles(db *store.DB, orgID, groupUUID string, roleUUIDs []string) erro
 	}
 	if ad != 0 {
 		return fmt.Errorf("default admin access cannot be modified")
+	}
+	if sys != 0 {
+		return ErrProtected{Action: "REMOVE ROLES", Kind: "system"}
 	}
 	roleIDs, err := resolveRoleIDs(db, orgID, roleUUIDs)
 	if err != nil {

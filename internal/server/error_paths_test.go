@@ -195,3 +195,66 @@ func TestSystemGroupWritesProtected(t *testing.T) {
 		t.Fatalf("system group after writes: name=%q err=%v, want unchanged", name, err)
 	}
 }
+
+// TestSystemGroupRolesReadOnly: the reporting bootstrap group (system, not a
+// default group) grants its roles to every reporting client, so role
+// changes through the API are refused and the roles stay as they were.
+func TestSystemGroupRolesReadOnly(t *testing.T) {
+	s, header := testServerSeeded(t)
+	if _, err := s.db.Exec(`INSERT INTO groups(uuid, name, system, tenant_id) VALUES('g-sys','Reporting',0,
+		(SELECT id FROM tenants WHERE org_id='100001'))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO roles(uuid, name, tenant_id) VALUES('r-b','roleB',
+		(SELECT id FROM tenants WHERE org_id='100001'))`); err != nil {
+		t.Fatal(err)
+	}
+	sourcesAdmin, costAdmin := "r-a", "r-b"
+	do := func(method, target, body string) *httptest.ResponseRecorder {
+		var req *http.Request
+		if body == "" {
+			req = httptest.NewRequest(method, target, nil)
+		} else {
+			req = httptest.NewRequest(method, target, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("X-Rh-Identity", header)
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := do(http.MethodPost, "/api/rbac/v1/groups/g-sys/roles/", `{"roles":["`+sourcesAdmin+`"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("seed role on regular group: status = %d body %s", rec.Code, rec.Body.String())
+	}
+	if _, err := s.db.Exec(`UPDATE groups SET system=1 WHERE uuid='g-sys'`); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := do(http.MethodPost, "/api/rbac/v1/groups/g-sys/roles/", `{"roles":["`+costAdmin+`"]}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "ADD ROLES cannot be performed on system groups") {
+		t.Fatalf("add role to system group: status = %d body %s, want 400 + system wording", rec.Code, rec.Body.String())
+	}
+	rec = do(http.MethodDelete, "/api/rbac/v1/groups/g-sys/roles/?roles="+sourcesAdmin, "")
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "REMOVE ROLES cannot be performed on system groups") {
+		t.Fatalf("remove role from system group: status = %d body %s, want 400 + system wording", rec.Code, rec.Body.String())
+	}
+
+	var names []string
+	rows, err := s.db.Query(`SELECT r.name FROM roles r JOIN policy_roles pr ON pr.role_id = r.id
+		JOIN policies p ON p.id = pr.policy_id JOIN groups g ON g.id = p.group_id
+		WHERE g.uuid = 'g-sys' ORDER BY r.name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, n)
+	}
+	if strings.Join(names, ",") != "roleA" {
+		t.Fatalf("system group roles after writes = %v, want [roleA]", names)
+	}
+}
