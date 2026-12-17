@@ -870,7 +870,8 @@ func groupRolesWriteError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	if strings.Contains(err.Error(), "cannot be modified") {
+	var protected group.ErrProtected
+	if errors.As(err, &protected) || strings.Contains(err.Error(), "cannot be modified") {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

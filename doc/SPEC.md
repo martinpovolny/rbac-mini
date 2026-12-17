@@ -305,7 +305,12 @@ atomically, require an org admin for service accounts, and do not add service
 accounts to platform-default or admin-default groups. Like upstream, the API
 does not add principals to or remove them from `system` groups, which includes
 the bootstrap reporting group; bootstrap and Keycloak sync maintain that
-membership. Bootstrap continues to
+membership. The API also refuses to rename, delete, or change the roles of a
+`system` group (`400 "<ACTION> cannot be performed on system groups."`, with
+ACTION `UPDATE`, `DELETE`, `ADD ROLES` or `REMOVE ROLES`). Upstream clones a
+system platform-default group on a role change instead; rbac-mini's only
+non-default system group is the reporting group, whose roles apply to every
+reporting client. Bootstrap continues to
 supply the base Sources grant. Create a separate group for additional roles
 so changing or removing that membership leaves the Sources grant intact.
 
