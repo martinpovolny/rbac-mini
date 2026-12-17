@@ -74,8 +74,9 @@ diagrams) is in the operator's
   outbox, Celery worker/beat, BOP/IT/UMB/notifications.
 * Valkey/Redis cache. Phase 1 = direct SQL on every request (no cache
   process). `ACCESS_CACHE_ENABLED` / `REDIS_*` envs are ignored (the operator
-  no longer sets them); `cache.clear()` / `FLUSHALL` have no equivalent. Koku-side 300 s (`RBAC_CACHE_TIMEOUT`)
-  cache (`CACHES["rbac"]["TIMEOUT"]` in [koku/settings.py](https://github.com/project-koku/koku/blob/main/koku/koku/settings.py)) absorbs the load. Add `go-redis` only
+  no longer sets them); `cache.clear()` / `FLUSHALL` have no equivalent. Koku-side 30 s grant
+  cache (`RBAC_CACHE_TTL` in [koku/rbac.py](https://github.com/project-koku/koku/blob/main/koku/koku/rbac.py),
+  not set by the operator; `RBAC_CACHE_TIMEOUT=300` is only the cache alias default) absorbs the load. Add `go-redis` only
   if load tests demand it, using existing key format
   `rbac::policy::tenant={org}::user={uuid}` ([management/cache.py:200-260](https://github.com/RedHatInsights/insights-rbac/blob/master/rbac/management/cache.py#L200-L260)).
   **Resolution (2026-11-19):** No rbac-side cache for now — pool fixed the Go
@@ -426,7 +427,7 @@ identity that reads the principal list needs `rbac:principal:read` (bind
 5. Query latency (BenchmarkAccessQuery: 200 principals, 5 permissions with
    resourceDefinitions each, Apple M1 Max): SQLite :memory: ~0.7ms/op,
    Postgres 16 over localhost TCP ~3.7ms/op — far inside the 50ms budget
-   for the single join query behind koku's 300 s cache. Re-run with
+   for the single join query behind koku's 30 s cache. Re-run with
    `go test ./internal/access/ -run NONE -bench AccessQuery`.
 6. `go vet` + `sqlfluff`-style review: `grep -riE "DISTINCT ON|FOR UPDATE|RETURNING|ILIKE|::jsonb|GIN|pgcrypto|ArrayField" rbac-go/` is clean.
 
