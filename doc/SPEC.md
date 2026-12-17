@@ -3,6 +3,14 @@
 Go replacement for `insights-rbac`, scoped to what `../koku` and
 `../koku-service-operator` need on-prem. No full rewrite.
 
+rbac-mini exists only to serve the on-prem install that koku-service-operator
+manages. This spec is rbac-mini's own contract: API, CLI behaviour, data model
+and authorization. How the operator deploys and configures it (Jobs, CronJob,
+CR fields, the Envoy identity header, Keycloak realm requirements, flow
+diagrams) is in the operator's
+[identity and RBAC design page](https://github.com/project-koku/koku-service-operator/blob/main/docs/design/identity-and-rbac.md). Commands and flags:
+[OPERATOR-SWAP.md §0](OPERATOR-SWAP.md#0-current-model-cost-8610-embed).
+
 ## 1. Scope
 
 ### In scope (must-have)
@@ -11,18 +19,20 @@ Go replacement for `insights-rbac`, scoped to what `../koku` and
   endpoint koku calls at runtime ([koku/koku/rbac.py:189-262](https://github.com/project-koku/koku/blob/main/koku/koku/rbac.py#L189-L262),
   [rbac/management/access/view.py:192-221](https://github.com/RedHatInsights/insights-rbac/blob/master/rbac/management/access/view.py#L192-L221)).
 * `GET /api/rbac/v1/status/`, `GET /api/rbac/v1/ready/` — probes
-  ([rbac/api/urls.py:27-31](https://github.com/RedHatInsights/insights-rbac/blob/master/rbac/api/urls.py#L27-L31), [operator/internal/resources/rbac.go:129](https://github.com/project-koku/koku-service-operator/blob/main/internal/resources/rbac.go#L129)).
+  ([rbac/api/urls.py:27-31](https://github.com/RedHatInsights/insights-rbac/blob/master/rbac/api/urls.py#L27-L31), [operator rbac.go `RBACAPIDeployment`](https://github.com/project-koku/koku-service-operator/blob/main/internal/resources/rbac.go)).
 * `GET /metrics` — Prometheus, ServiceMonitor compat.
-* Seed job — loads `cost-management` / `sources` roles+permissions from the
-  existing JSON seed files into Postgres (replaces
-  `python manage.py migrate + seeds --skip-notifications`,
-  [operator/internal/resources/migration.go:147-205](https://github.com/project-koku/koku-service-operator/blob/main/internal/resources/migration.go#L147-L205),
-  [rbac_seed_configmap.go:12-104](https://github.com/project-koku/koku-service-operator/blob/main/internal/resources/rbac_seed_configmap.go#L12-L104)).
-* Bootstrap/sync job — creates `Tenant`, `Group`+`Policy`+`Principal` rows and
-  syncs Keycloak users into `Principal` (replaces `manage.py shell` ORM
-  scripts in [test/pytest/rbac_bootstrap_scripts.py](https://github.com/project-koku/koku-service-operator/blob/main/test/pytest/rbac_bootstrap_scripts.py),
-  [test/pytest/suites/e2e/test_rbac_access.py:198-317](https://github.com/project-koku/koku-service-operator/blob/main/test/pytest/suites/e2e/test_rbac_access.py#L198-L317), and
-  [rbac_keycloak_sync.go:34-128](https://github.com/project-koku/koku-service-operator/blob/main/internal/resources/rbac_keycloak_sync.go#L34-L128)). Direct SQL, no Django ORM.
+* Seed job — `rbac-mini migrate` then `rbac-mini seed` load the schema and
+  the `cost-management` / `sources` / `rbac` roles and permissions, which are
+  Go data in [internal/seed/seed.go](../internal/seed/seed.go) (replaces
+  `python manage.py migrate + seeds --skip-notifications`; the operator runs
+  both in its `<cr>-rbac-migrate` Job,
+  [migration.go `RBACMigrationJob`](https://github.com/project-koku/koku-service-operator/blob/main/internal/resources/migration.go)).
+* Bootstrap and sync jobs — `rbac-mini bootstrap` creates the tenant, the
+  reporting group and service-account principals for each reporting client
+  (operator `<cr>-rbac-bootstrap` Job, `RBACBootstrapJob` in the same file);
+  `rbac-mini sync` copies Keycloak users into `principals` (operator
+  CronJob, [rbac_keycloak_sync.go](https://github.com/project-koku/koku-service-operator/blob/main/internal/resources/rbac_keycloak_sync.go)).
+  Direct SQL, no Django ORM.
 * Identity header auth — decode `x-rh-identity` (base64 JSON), resolve tenant,
   derive `User{username, admin, org_id, client_id, is_service_account}`
   ([`rbac/rbac/middleware.py`](https://github.com/RedHatInsights/insights-rbac/blob/master/rbac/rbac/middleware.py), [`api/models.py:110-152`](https://github.com/RedHatInsights/insights-rbac/blob/master/rbac/api/models.py#L110-L152)).
@@ -60,16 +70,13 @@ Go replacement for `insights-rbac`, scoped to what `../koku` and
 * All of v2: `workspaces/, role-bindings/, roles/, principals/` + Kessel/SpiceDB.
 * Rest of v1: `auditlogs/`, `cross-account-requests/`, `tenant/opt-in/`,
   service-accounts/IT-service paths — not used by koku or the on-prem UI.
-  (Note: e2e bypasses role CRUD via ORM only because the Django API rejects
-  custom roles for cost-management allow-list reasons;
-  [test_rbac_access.py:507-508](https://github.com/project-koku/koku-service-operator/blob/main/test/pytest/suites/e2e/test_rbac_access.py#L507-L508) — rbac-go implements the validated path
-  directly.)
 * `MCP mcp/`, `_private/*` (~30 utils), `migration_tool`, Kafka/Debezium
   outbox, Celery worker/beat, BOP/IT/UMB/notifications.
 * Valkey/Redis cache. Phase 1 = direct SQL on every request (no cache
-  process). `ACCESS_CACHE_ENABLED` / `REDIS_*` envs accepted as no-ops so Helm
-  chart tests pass; `cache.clear()` / `FLUSHALL` become no-ops. Koku-side 30s
-  cache ([koku/middleware.py:380-393](https://github.com/project-koku/koku/blob/main/koku/koku/middleware.py#L380-L393)) absorbs the load. Add `go-redis` only
+  process). `ACCESS_CACHE_ENABLED` / `REDIS_*` envs are ignored (the operator
+  no longer sets them); `cache.clear()` / `FLUSHALL` have no equivalent. Koku-side 30 s grant
+  cache (`RBAC_CACHE_TTL` in [koku/rbac.py](https://github.com/project-koku/koku/blob/main/koku/koku/rbac.py),
+  not set by the operator; `RBAC_CACHE_TIMEOUT=300` is only the cache alias default) absorbs the load. Add `go-redis` only
   if load tests demand it, using existing key format
   `rbac::policy::tenant={org}::user={uuid}` ([management/cache.py:200-260](https://github.com/RedHatInsights/insights-rbac/blob/master/rbac/management/cache.py#L200-L260)).
   **Resolution (2026-11-19):** No rbac-side cache for now — pool fixed the Go
@@ -87,8 +94,9 @@ Header `X-Rh-Identity: <base64>` required. No DRF permission gate
 
 Response (must be byte-compatible — koku follows `links.next` as
 `base_url + next_link`, [koku/rbac.py:198-238](https://github.com/project-koku/koku/blob/main/koku/koku/rbac.py#L198-L238)). Canonical contract is
-[openapi.v1-subset.json](openapi.v1-subset.json), extracted from
-[docs/source/specs/openapi.json](https://github.com/RedHatInsights/insights-rbac/blob/master/docs/source/specs/openapi.json) (paths `/access/`, `/status/` only):
+[openapi.v1-subset.json](openapi.v1-subset.json), started from
+[docs/source/specs/openapi.json](https://github.com/RedHatInsights/insights-rbac/blob/master/docs/source/specs/openapi.json); it covers every
+`/api/rbac/v1/` route except `ready/` and `metrics/`:
 
 ```json
 {
@@ -181,11 +189,15 @@ roles and user-detail role rows.
 
 ### GET /api/rbac/v1/status/, /ready/, /metrics
 
-* `status/` → `{"api_version": 1}` (probe target, [`rbac.go:48`](https://github.com/project-koku/koku-service-operator/blob/main/internal/resources/rbac.go#L48) `BYPASS_BOP`).
+* `status/` → `{"api_version": 1}`, without touching the database. The
+  operator uses it for both the liveness and the readiness probe
+  ([rbac.go `RBACAPIDeployment`](https://github.com/project-koku/koku-service-operator/blob/main/internal/resources/rbac.go)).
 * `ready/` → `200 {"ready": true}` when the SQL DB is reachable (`sql.Ping`),
-  else `503`. Must work identically for SQLite file and Postgres.
-* `metrics/` → Prometheus exposition (at minimum `up`, request counters by
-  `url_name`; keep label names stable for `dashboards/`).
+  else `503`. Must work identically for SQLite file and Postgres. The
+  operator does not probe it.
+* `metrics/` → Prometheus exposition of one request counter, labelled
+  `endpoint`, `method`, `code` (a dedicated registry, so no Go or process
+  collectors). Keep the label names stable.
 
 ## 3. Data Model (11 tables) — SQLite + Postgres portable
 
@@ -241,13 +253,17 @@ transaction); the read path takes no locks.
 Placeholder policy: write queries once with `?` placeholders and rebind to
 `$n` for Postgres (e.g. `sqlx.Rebind`), so the same query text runs on both.
 
-Seed data: `public` tenant + `Cost Administrator` (`cost-management:*:*`),
-`Sources administrator` (`sources:*:*`) and `RBAC Administrator`
-(`rbac:*:*`, upstream's User Access administrator), all `admin_default`, plus
-the public `Default admin access` group that links them (Django's `seed_group()`
-parity, so an org admin gets access without explicit membership), and the
-granular permission catalog the role wizard lists. Same permission strings
-as [operator/internal/resources/rbac_seed/data/*.json](https://github.com/project-koku/koku-service-operator/tree/main/internal/resources/rbac_seed/data/).
+Seed data ([internal/seed/seed.go](../internal/seed/seed.go)): `public` tenant +
+`Cost Administrator` (`cost-management:*:*`), `Sources administrator`
+(`sources:*:*`) and `RBAC Administrator` (`rbac:*:*`, upstream's User Access
+administrator), all `admin_default`, plus the public `Default admin access`
+group that links them (Django's `seed_group()` parity, so an org admin gets
+access without explicit membership). It also seeds the system roles an org
+admin binds to groups: `Cost Price List Administrator`, `Cost Price List
+Viewer`, `Cost OpenShift Viewer` and `RBAC Principal Viewer` (§6.1); none is
+`admin_default` or `platform_default`. Finally, the granular permission catalog
+the role wizard lists. The permission strings came from the operator's former
+Django seed JSON.
 The seed job must be idempotent (`get_or_create` semantics) and must upgrade
 rows seeded before a flag existed (the code issues an `UPDATE` after
 `INSERT ... ON CONFLICT DO NOTHING`).
@@ -305,7 +321,8 @@ empty access (matches bootstrap behavior).
 
 ## 5. Operator Integration
 
-* Env accepted: `API_PATH_PREFIX=/api/rbac`, `DATABASE_URL` (preferred:
+* Env accepted: `API_PATH_PREFIX` (ignored: routes are always under
+  `/api/rbac/v1/`), `DATABASE_URL` (preferred:
   `sqlite:///path.db` for dev/test, `postgres://...` for prod) or legacy
   `DATABASE_{HOST,PORT,NAME,USER,PASSWORD}` (Postgres; user/password are
   URL-encoded when assembling the DSN), `PGSSLMODE` (maps to `sslmode` on
@@ -316,30 +333,41 @@ empty access (matches bootstrap behavior).
 * Listens `:8080`, plain HTTP (`RBACAPIDeployment`, `RBACAPIService`,
   `RBAC_SERVICE_{HOST,PORT,PATH=/api/rbac/v1/access/,PROTOCOL=http}`).
 * Migration+seed as `initContainer` or `Job` equivalent to
-  [migration.go:147-205](https://github.com/project-koku/koku-service-operator/blob/main/internal/resources/migration.go#L147-L205) (idempotent SQL, no `manage.py`).
-* Keycloak sync as `CronJob` equivalent: list realm users via client-credentials,
-  upsert `principals` with their profile (`email`, names, `enabled`) and the
-  realm role named by `SYNC_ORG_ADMIN_SUBGROUP` (default `org-admin`; in
-  rbac-go the value is the realm role, not the nested group the Django script
-  logs), add to `SYNC_GROUP` when set (empty by default: principals only,
-  access comes from the platform/admin default groups), `SYNC_PRUNE_ORPHANS`
-  deletes stale rows. A 403 on the role lookup keeps the user sync and leaves
-  `is_org_admin` false. The Keycloak client needs `realm-management`
-  `view-realm`, `view-users`, `query-groups`, and the `roles` and
-  `kc-admin-api` client scopes; without the latter Keycloak answers 401. Disabled users are
+  [migration.go `RBACMigrationJob`](https://github.com/project-koku/koku-service-operator/blob/main/internal/resources/migration.go) (idempotent SQL, no `manage.py`).
+* Keycloak sync (`rbac-mini sync`, a CronJob): authenticates with
+  client-credentials and finds the users per org. With `SYNC_ORG_ID` set it
+  lists all realm users for that one org. Without it, which is how the
+  operator runs it, it discovers orgs from Keycloak groups whose name starts
+  with `SYNC_ORG_GROUP_PREFIX` (default `org-`), takes `org_id` and
+  `account_number` from the group's attributes, and syncs that group's
+  members. A matching group without an `org_id` attribute is skipped without
+  a log line. It upserts `principals` with their profile (`email`, names,
+  `enabled`) and the realm role named by `SYNC_ORG_ADMIN_SUBGROUP` (default
+  `org-admin`; in rbac-go the value is the realm role, not the nested group
+  the Django script logs), adds them to `SYNC_GROUP` when set (empty by
+  default: principals only, access comes from the platform/admin default
+  groups), and `SYNC_PRUNE_ORPHANS` (default `true`) deletes that tenant's `type=user`
+  rows that are no longer members. Pruning only runs for an org whose pass saw
+  at least one usable member (a username not starting with `service-account-`):
+  removing the last user from an `org-` group leaves the existing principals in
+  place, and a group that lost the prefix or its `org_id` attribute is not
+  visited at all. Don't rely on the sync to remove those users. Two `org-`
+  groups with the same `org_id` share one tenant, so the second pass prunes the
+  first group's users. A 403 on the role lookup keeps the user sync and leaves
+  `is_org_admin` false. The Keycloak client needs the `realm-management`
+  roles `view-users`, `query-users` and `view-realm`, and the `roles` and
+  `kc-admin-api` client scopes; without the scopes Keycloak answers 401. TLS
+  uses the system trust store: `KEYCLOAK_TLS_VERIFY`, which the operator
+  sets, is not read. Disabled users are
   kept: they still exist, keep group bindings, and can be re-enabled; the API
   hides them with the default `status=enabled` filter. This replaces the
   separate `principal-profile` sidecar — Keycloak is read only by the sync.
-* Probes `GET /api/rbac/v1/status/`; no Celery, no Kafka, no Clowder dependency
-  (`CLOWDER_ENABLED=false, KAFKA_ENABLED=false`).
+* No Celery, no Kafka, no Clowder dependency.
 
 ## 6. Non-Goals / Non-Requirements
 
 No Valkey client, no JWT/BOP/IT-service calls, no cross-account flows, no
 resource-scoped RBAC grants. Authorization is the RBAC-on-RBAC subset in §6.1.
-**Resolution (2026-11-19):** Doc inconsistency — “no write endpoints” is stale
-relative to §1 (principals/roles/groups/permissions CRUD for the on-prem UI).
-Correct when SPEC is next edited; not a feature Jira.
 
 ### 6.1 Authorization (RBAC-on-RBAC subset)
 
@@ -378,17 +406,11 @@ guards check. RBAC Principal Viewer is neither `admin_default` nor
 (ordinary users still get their own `/access/`). Upstream's platform-default
 `rbac:principal:read` is deliberately not seeded.
 
-Operator test fixtures: the operator's gateway suite
-(`suites/auth/test_rbac_gateway.py`, bootstrap in `rbac_bootstrap_scripts.py`)
-creates an "IAM reader" with a single `rbac:group:read` when it exists and
-otherwise `rbac:principal:read`, and relies on Django's platform-default group
-for the principal list. Mini has no such default, and the grants are
-independent: `rbac:group:read` opens group reads only, while
-`GET /principals/` needs `rbac:principal:read`. A fixture adapted to Mini must
-grant both (bind **RBAC Principal Viewer** next to the group-read role), or
-assert 403 for the principal list. The expectations that already match: a
-user with no rbac grant gets 403 on `GET /groups/`, and a read-only reader gets
-403 on `POST /groups/`.
+Operator tests: the gateway suite
+([`suites/auth/test_rbac_gateway.py`](https://github.com/project-koku/koku-service-operator/blob/main/test/pytest/suites/auth/test_rbac_gateway.py))
+checks that a user with no `rbac` grant gets 403 on `GET /groups/`. A test
+identity that reads the principal list needs `rbac:principal:read` (bind
+**RBAC Principal Viewer**): `rbac:group:read` alone opens group reads only.
 
 ## 7. Acceptance
 
@@ -400,16 +422,14 @@ user with no rbac grant gets 403 on `GET /groups/`, and a read-only reader gets
    `make test-postgres`); no query text differs except placeholder rebinding.
 3. Koku [koku/test_rbac.py](https://github.com/project-koku/koku/blob/main/koku/koku/test_rbac.py) logic passes against it (follow `links.next`,
    `424` only on `5xx`/down).
-4. Operator e2e [`test_rbac_access.py`](https://github.com/project-koku/koku-service-operator/blob/main/test/pytest/suites/e2e/test_rbac_access.py) personas (alice=project `payment` only,
-   bob=cluster-alpha only, carol=full) return correct filtering after ORM-seed
-   equivalent loaded via seed/bootstrap jobs.
-5. Helm [`test_external_valkey.py`](https://github.com/project-koku/koku-service-operator/blob/main/test/pytest/suites/helm/test_external_valkey.py) env assertions still pass (envs present).
-6. Query latency (BenchmarkAccessQuery: 200 principals, 5 permissions with
+4. On a cluster, the operator's `e2e-pytest` and `e2e-iqe` jobs pass with
+   rbac-mini as the RBAC service.
+5. Query latency (BenchmarkAccessQuery: 200 principals, 5 permissions with
    resourceDefinitions each, Apple M1 Max): SQLite :memory: ~0.7ms/op,
    Postgres 16 over localhost TCP ~3.7ms/op — far inside the 50ms budget
-   for the single join query behind koku's 30s cache. Re-run with
+   for the single join query behind koku's 30 s cache. Re-run with
    `go test ./internal/access/ -run NONE -bench AccessQuery`.
-7. `go vet` + `sqlfluff`-style review: `grep -riE "DISTINCT ON|FOR UPDATE|RETURNING|ILIKE|::jsonb|GIN|pgcrypto|ArrayField" rbac-go/` is clean.
+6. `go vet` + `sqlfluff`-style review: `grep -riE "DISTINCT ON|FOR UPDATE|RETURNING|ILIKE|::jsonb|GIN|pgcrypto|ArrayField" rbac-go/` is clean.
 
 ## 8. Test Reuse (adapted, not copied verbatim)
 
@@ -435,8 +455,9 @@ SQLite with the same scenarios/fixtures. Sources (parent repo paths):
 * [koku/koku/test_rbac.py:120](https://github.com/project-koku/koku/blob/main/koku/koku/test_rbac.py#L120) + [koku/rbac.py:67-181](https://github.com/project-koku/koku/blob/main/koku/koku/rbac.py#L67-L181)
   (`_normalize/_process_acls`, `links.next` following, `[]` on non-200) —
   port as [contract_test.go](../internal/contract/contract_test.go) against [openapi.v1-subset.json](openapi.v1-subset.json).
-* [operator/test/pytest/suites/e2e/test_rbac_access.py:198-317](https://github.com/project-koku/koku-service-operator/blob/main/test/pytest/suites/e2e/test_rbac_access.py#L198-L317)
-  (`RBAC_SETUP_SCRIPT`) — alice/bob/carol personas as Go seed-fixture tests.
+* The operator's former e2e `test_rbac_access.py` (`RBAC_SETUP_SCRIPT`,
+  since removed from the operator) — alice/bob/carol personas as Go
+  seed-fixture tests.
 * Explicitly not ported: [tests/rbac/test_cache.py](https://github.com/RedHatInsights/insights-rbac/blob/master/tests/rbac/test_cache.py) (no Valkey),
   mocked redis/kafka/kessel/BOP tests, v2/Kessel assertions
   (`test_access_v2_*:1297-1398`), cross-account (`:527-573`, out of scope).
