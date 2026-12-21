@@ -264,8 +264,27 @@ func RemoveRoles(db *store.DB, orgID, groupUUID string, roleUUIDs []string) erro
 	return nil
 }
 
-// Roles returns the distinct roles granted to a group through its policies.
-func Roles(db *store.DB, orgID, groupUUID string, limit, offset int) (items []role.Role, total int, err error) {
+// RoleFilter mirrors upstream's GET /groups/{uuid}/roles/ query
+// (management/group/view.py obtain_roles): Exclude lists the roles the group
+// does not have yet (what the UI offers in "Add role"); Name, DisplayName and
+// Description are case-insensitive contains filters (role_name,
+// role_display_name, role_description); System filters on the system flag
+// (role_system). OrderBy is "name" (default), "display_name", "modified" or
+// "policyCount".
+type RoleFilter struct {
+	Exclude     bool
+	Name        string
+	DisplayName string
+	Description string
+	System      *bool
+	OrderBy     string
+	Desc        bool
+}
+
+// Roles returns the roles a group holds through its policies or, with
+// f.Exclude, the org and public roles it does not hold. total counts every
+// match, independent of limit and offset.
+func Roles(db *store.DB, orgID, groupUUID string, f RoleFilter, limit, offset int) (items []role.Role, total int, err error) {
 	var groupID int64
 	err = db.QueryRow(`SELECT g.id FROM groups g
 		JOIN tenants t ON t.id = g.tenant_id
@@ -273,19 +292,55 @@ func Roles(db *store.DB, orgID, groupUUID string, limit, offset int) (items []ro
 	if err != nil {
 		return nil, 0, err
 	}
-	countQ := `SELECT COUNT(DISTINCT r.id) FROM roles r
-		JOIN policy_roles pr ON pr.role_id = r.id
-		JOIN policies pol ON pol.id = pr.policy_id
-		WHERE pol.group_id = ?`
-	if err := db.QueryRow(countQ, groupID).Scan(&total); err != nil {
+	held := `EXISTS (SELECT 1 FROM policy_roles prl
+		JOIN policies pol ON pol.id = prl.policy_id
+		WHERE prl.role_id = r.id AND pol.group_id = ?)`
+	if f.Exclude {
+		held = "NOT " + held
+	}
+	where := ` (t.org_id = ? OR t.tenant_name = 'public') AND ` + held
+	args := []any{orgID, groupID}
+	contains := func(column, value string) {
+		if value != "" {
+			where += ` AND LOWER(` + column + `) LIKE ?`
+			args = append(args, "%"+strings.ToLower(value)+"%")
+		}
+	}
+	contains("r.name", f.Name)
+	contains("r.display_name", f.DisplayName)
+	contains("COALESCE(r.description,'')", f.Description)
+	if f.System != nil {
+		where += ` AND r.system = ?`
+		if *f.System {
+			args = append(args, 1)
+		} else {
+			args = append(args, 0)
+		}
+	}
+	order := "LOWER(r.name)"
+	switch f.OrderBy {
+	case "", "name":
+	case "display_name":
+		order = "LOWER(r.display_name)"
+	case "modified":
+		order = "r.modified"
+	case "policyCount":
+		order = `(SELECT COUNT(DISTINCT prl.policy_id) FROM policy_roles prl WHERE prl.role_id = r.id)`
+	default:
+		return nil, 0, fmt.Errorf("invalid order_by")
+	}
+	if f.Desc {
+		order += " DESC"
+	}
+	// uuid breaks ties so pages do not overlap.
+	order += ", r.uuid"
+	from := ` FROM roles r JOIN tenants t ON t.id = r.tenant_id WHERE`
+	if err := db.QueryRow(`SELECT COUNT(*)`+from+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := db.Query(`SELECT DISTINCT r.uuid, r.name, r.display_name, r.system,
-		COALESCE(r.created,''), COALESCE(r.modified,'')
-		FROM roles r
-		JOIN policy_roles pr ON pr.role_id = r.id
-		JOIN policies pol ON pol.id = pr.policy_id
-		WHERE pol.group_id = ? ORDER BY r.name LIMIT ? OFFSET ?`, groupID, limit, offset)
+	rows, err := db.Query(`SELECT r.uuid, r.name, r.display_name, COALESCE(r.description,''), r.system,
+		COALESCE(r.created,''), COALESCE(r.modified,'')`+from+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`,
+		append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -294,7 +349,7 @@ func Roles(db *store.DB, orgID, groupUUID string, limit, offset int) (items []ro
 	for rows.Next() {
 		var r role.Role
 		var system int
-		if err := rows.Scan(&r.UUID, &r.Name, &r.DisplayName, &system, &r.Created, &r.Modified); err != nil {
+		if err := rows.Scan(&r.UUID, &r.Name, &r.DisplayName, &r.Description, &system, &r.Created, &r.Modified); err != nil {
 			return nil, 0, err
 		}
 		r.System = system != 0

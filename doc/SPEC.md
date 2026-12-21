@@ -60,13 +60,28 @@ diagrams) is in the operator's
     any other value → `400`, upstream `validate_and_get_additional_field_key`).
     The Roles page sends `add_fields=groups_in_count,groups_in,access` and
     renders its Groups and Permissions columns from `groups_in_count` and
-    `accessCount` (COST-8762). `scope=principal` / `username` are not
-    supported: `groups_in` is always computed for the org scope.
+    `accessCount` (COST-8762). `scope` and `username` are ignored: the list and
+    `groups_in` are always computed for the org scope, so the user-detail
+    page's role table (rbac-ui `users/User.tsx`, `username=<user>`) is not
+    filtered to the user's roles (known gap). The UI's parameters per
+    endpoint are pinned in `internal/server/ui_params_contract_test.go`.
   * `GET /api/rbac/v1/groups/` + membership/role sub-paths used by the UI
     (list, detail, principals, roles) — Groups pages. The list honours
     `name` (with `name_match`), `platform_default`, `admin_default`,
     `system`, and `order_by=[-](name|modified|principalCount|policyCount)`.
     Group members reuse the principal contract and filters.
+    `GET .../groups/{uuid}/roles/` lists the roles the group holds, or with
+    `exclude=true` (case-insensitive) the org and public roles it does not
+    hold, as upstream `obtain_roles_with_exclusion`. The RBAC UI enables
+    **Add role** from `exclude=true&limit=1` `meta.count` and fills the Add
+    role dialog from `exclude=true` (COST-8763), so `meta.count` always counts
+    every match, independent of `limit`/`offset`. Both modes honour
+    `role_name`, `role_display_name`, `role_description` (case-insensitive
+    contains), `role_system` (`true|false`) and
+    `order_by=[-](name|display_name|modified|policyCount)` (default `name`;
+    ties break on `uuid`). An invalid `exclude`, `role_system` or `order_by`
+    → `400` with upstream's message. `role_external_tenant` is not supported
+    (Mini has no external tenants).
   * `GET /api/rbac/v1/permissions/?allowed_only=&exclude_globals=` +
     `GET /api/rbac/v1/permissions/options/?field=application&allowed_only=` —
     wizard Step 2 (`allowed_only` filters to `ROLE_CREATE_ALLOW_LIST`).

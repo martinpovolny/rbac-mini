@@ -868,7 +868,7 @@ func (s *Server) handleGroupRolesAssign(w http.ResponseWriter, r *http.Request) 
 		groupRolesWriteError(w, err)
 		return
 	}
-	items, _, err := group.Roles(s.db, user.OrgID, r.PathValue("uuid"), 1000, 0)
+	items, _, err := group.Roles(s.db, user.OrgID, r.PathValue("uuid"), group.RoleFilter{}, 1000, 0)
 	if err != nil {
 		groupRolesWriteError(w, err)
 		return
@@ -936,7 +936,12 @@ func (s *Server) handleGroupRoles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	items, total, err := group.Roles(s.db, user.OrgID, r.PathValue("uuid"), limit, offset)
+	filter, msg := groupRoleFilter(q)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	items, total, err := group.Roles(s.db, user.OrgID, r.PathValue("uuid"), filter, limit, offset)
 	if err != nil {
 		writeNotFoundOrStoreError(w, err)
 		return
@@ -950,6 +955,48 @@ func (s *Server) handleGroupRoles(w http.ResponseWriter, r *http.Request) {
 		},
 		"data": items,
 	})
+}
+
+// groupRoleFilter parses GET /groups/{uuid}/roles/ parameters as upstream
+// obtain_roles does: exclude (true|false, any case), role_name,
+// role_display_name, role_description (case-insensitive contains),
+// role_system (true|false) and order_by. It returns upstream's 400 message
+// for an invalid value, or "".
+func groupRoleFilter(q url.Values) (group.RoleFilter, string) {
+	f := group.RoleFilter{
+		Name:        q.Get("role_name"),
+		DisplayName: q.Get("role_display_name"),
+		Description: q.Get("role_description"),
+	}
+	trueFalse := func(key string) (*bool, string) {
+		raw := q.Get(key)
+		switch strings.ToLower(raw) {
+		case "":
+			return nil, ""
+		case "true", "false":
+			v := strings.EqualFold(raw, "true")
+			return &v, ""
+		}
+		return nil, fmt.Sprintf("%s query parameter value '%s' is invalid. ['true', 'false'] are valid inputs.", key, raw)
+	}
+	exclude, msg := trueFalse("exclude")
+	if msg != "" {
+		return f, msg
+	}
+	f.Exclude = exclude != nil && *exclude
+	if f.System, msg = trueFalse("role_system"); msg != "" {
+		return f, msg
+	}
+	orderBy := q.Get("order_by")
+	field := strings.TrimPrefix(orderBy, "-")
+	switch field {
+	case "", "name", "display_name", "modified", "policyCount":
+		f.OrderBy, f.Desc = field, strings.HasPrefix(orderBy, "-")
+	default:
+		return f, fmt.Sprintf("%s is not a valid ordering field. Valid values are ['name', 'display_name', "+
+			"'modified', 'policyCount', '-name', '-display_name', '-modified', '-policyCount']", orderBy)
+	}
+	return f, ""
 }
 
 // groupMembersBody parses member payloads: upstream's
