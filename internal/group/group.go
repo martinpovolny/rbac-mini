@@ -302,8 +302,8 @@ func Roles(db *store.DB, orgID, groupUUID string, f RoleFilter, limit, offset in
 	args := []any{orgID, groupID}
 	contains := func(column, value string) {
 		if value != "" {
-			where += ` AND LOWER(` + column + `) LIKE ?`
-			args = append(args, "%"+strings.ToLower(value)+"%")
+			where += ` AND LOWER(` + column + `) LIKE ?` + store.LikeEscape
+			args = append(args, store.ContainsPattern(strings.ToLower(value)))
 		}
 	}
 	contains("r.name", f.Name)

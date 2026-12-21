@@ -208,10 +208,11 @@ func TestRolesListPolicyCountIsTenantScoped(t *testing.T) {
 	exec(`INSERT INTO roles(uuid, name, created, modified, tenant_id) VALUES('r-shared','sharedRole','2024-01-01T00:00:00Z','2024-01-01T00:00:00Z',` + public + `)`)
 	// This org: groupA holds the shared role (one policy).
 	exec(`INSERT INTO policy_roles(policy_id, role_id) VALUES((SELECT id FROM policies WHERE uuid='pol-a'),(SELECT id FROM roles WHERE uuid='r-shared'))`)
-	// Another org: two groups hold it.
+	// Another org: three groups hold it, so an unscoped count (4) would sort
+	// sharedRole before roleA (3); the scoped count (1) keeps it after.
 	exec(`INSERT INTO tenants(org_id, tenant_name, account_id, ready) VALUES('300003','acct3333333','3333333',1)`)
 	other := `(SELECT id FROM tenants WHERE org_id='300003')`
-	for _, n := range []string{"1", "2"} {
+	for _, n := range []string{"1", "2", "3"} {
 		exec(`INSERT INTO groups(uuid, name, tenant_id) VALUES('g-other` + n + `','other` + n + `',` + other + `)`)
 		exec(`INSERT INTO policies(uuid, name, group_id, tenant_id) VALUES('pol-other` + n + `','pol-other` + n + `',(SELECT id FROM groups WHERE uuid='g-other` + n + `'),` + other + `)`)
 		exec(`INSERT INTO policy_roles(policy_id, role_id) VALUES((SELECT id FROM policies WHERE uuid='pol-other` + n + `'),(SELECT id FROM roles WHERE uuid='r-shared'))`)
@@ -256,6 +257,44 @@ func TestRolesListAddFieldsEmptyEntry(t *testing.T) {
 		code, _, body := listRoles(t, s, header, q)
 		if code != http.StatusBadRequest || !strings.Contains(body, "add_fields query parameter value  is invalid") {
 			t.Errorf("%s: status %d body %s, want 400 for the empty entry", q, code, body)
+		}
+	}
+}
+
+// TestRolesListOrderByBareMinus: "-" names no field.
+func TestRolesListOrderByBareMinus(t *testing.T) {
+	s, header := testServerSeeded(t)
+	if code, _, body := listRoles(t, s, header, "&order_by=-"); code != http.StatusBadRequest {
+		t.Errorf("order_by=-: status %d, want 400 (body: %s)", code, body)
+	}
+}
+
+// TestRolesListSystemOpenPathHidesGroups: the open GET /roles/?system=true
+// must not name the org's groups to a caller without RBAC grants; a caller
+// with rbac:role:read gets groups_in as upstream returns it.
+func TestRolesListSystemOpenPathHidesGroups(t *testing.T) {
+	s, _ := testServerSeeded(t)
+	seedRoleListExtras(t, s)
+	grantRBAC(t, s.db, "plain", false)
+	grantRBAC(t, s.db, "reader", false, "rbac:role:read")
+	plain, reader := mint(t, "100001", "plain", false), mint(t, "100001", "reader", false)
+	cases := []struct {
+		header, query string
+		want          int
+	}{
+		{plain, "", http.StatusOK},
+		{plain, "&add_fields=access", http.StatusOK},
+		{plain, "&add_fields=groups_in", http.StatusForbidden},
+		{plain, "&add_fields=access,groups_in_count", http.StatusForbidden},
+		{reader, "&add_fields=groups_in,groups_in_count", http.StatusOK},
+	}
+	for _, c := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/api/rbac/v1/roles/?system=true"+c.query, nil)
+		req.Header.Set("X-Rh-Identity", c.header)
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		if rec.Code != c.want {
+			t.Errorf("system=true%s: status %d, want %d (body: %s)", c.query, rec.Code, c.want, rec.Body.String())
 		}
 	}
 }

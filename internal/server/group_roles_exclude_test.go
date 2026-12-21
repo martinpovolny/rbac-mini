@@ -147,7 +147,10 @@ func TestGroupRolesExcludeEmptyGroup(t *testing.T) {
 		}
 	}
 	for _, q := range []string{"", "exclude=false", "exclude=FALSE"} {
-		_, page, _ = getGroupRoles(t, s, header, "g-empty", q)
+		code, page, body = getGroupRoles(t, s, header, "g-empty", q)
+		if code != http.StatusOK {
+			t.Fatalf("%q: status %d, want 200 (body: %s)", q, code, body)
+		}
 		if page.Meta.Count != 0 || len(page.Data) != 0 {
 			t.Errorf("%q: assigned roles of an empty group = %v, want none", q, pageNames(page))
 		}
@@ -196,7 +199,10 @@ func TestGroupRolesExcludeAllAssigned(t *testing.T) {
 		t.Fatalf("assigned count = %d, want %d", held.Meta.Count, len(uuids))
 	}
 
-	_, page, body := getGroupRoles(t, s, header, "g-empty", "exclude=true&limit=1")
+	code, page, body := getGroupRoles(t, s, header, "g-empty", "exclude=true&limit=1")
+	if code != http.StatusOK {
+		t.Fatalf("status %d, want 200 (body: %s)", code, body)
+	}
 	if page.Meta.Count != 0 || len(page.Data) != 0 {
 		t.Errorf("exclude=true with every role assigned = %v (count %d), want none (body: %s)", pageNames(page), page.Meta.Count, body)
 	}
@@ -236,10 +242,9 @@ func TestGroupRolesFiltersAndOrder(t *testing.T) {
 		{"exclude=true&role_system=false&order_by=-name", "roleC,roleB,roleA"},
 		{"exclude=true&role_name=role&order_by=-modified", "roleC,roleB,roleA"},
 		{"exclude=true&role_name=role&order_by=display_name", "roleB,roleC,roleA"},
-		// Filters apply to the assigned list too.
-		{"role_name=nomatch", ""},
+		{"exclude=true&order_by=-", ""}, // 400, checked below
 	}
-	for _, c := range cases {
+	for _, c := range cases[:len(cases)-1] {
 		code, page, body := getGroupRoles(t, s, header, "g-empty", c.query+"&limit=100")
 		if code != http.StatusOK {
 			t.Errorf("%s: status %d (body: %s)", c.query, code, body)
@@ -251,6 +256,60 @@ func TestGroupRolesFiltersAndOrder(t *testing.T) {
 	}
 }
 
+// TestGroupRolesAssignedModeFilters: without exclude, the filters and
+// order_by apply to the roles the group holds (groupA holds roleA and roleB).
+func TestGroupRolesAssignedModeFilters(t *testing.T) {
+	s, header := testServerSeeded(t)
+	seedGroupRoleExtras(t, s)
+	assignRoles(t, s, header, "g-a", "r-b")
+	cases := []struct{ query, want string }{
+		{"", "roleA,roleB"},
+		{"role_name=roleB", "roleB"},             // excludes held roleA
+		{"role_display_name=zeta", "roleA"},      // excludes held roleB
+		{"role_name=roleC", ""},                  // roleC is not held
+		{"order_by=-name", "roleB,roleA"},        // ordering of held roles
+		{"order_by=display_name", "roleB,roleA"}, // Beta reader < Zeta admin
+	}
+	for _, c := range cases {
+		code, page, body := getGroupRoles(t, s, header, "g-a", c.query)
+		if code != http.StatusOK {
+			t.Errorf("%q: status %d (body: %s)", c.query, code, body)
+			continue
+		}
+		if got := strings.Join(pageNames(page), ","); got != c.want || page.Meta.Count != len(page.Data) {
+			t.Errorf("%q = %q (count %d), want %q", c.query, got, page.Meta.Count, c.want)
+		}
+	}
+}
+
+// TestGroupRolesFiltersAreLiteral: % and _ in a contains filter match
+// themselves, not any text (role list and group roles).
+func TestGroupRolesFiltersAreLiteral(t *testing.T) {
+	s, header := testServerSeeded(t)
+	seedGroupRoleExtras(t, s)
+	for _, n := range []string{"cost_admin", "costXadmin", "cost%rate"} {
+		if _, err := s.db.Exec(`INSERT INTO roles(uuid, name, display_name, tenant_id) VALUES(?, ?, ?,
+			(SELECT id FROM tenants WHERE org_id='100001'))`, "r-"+n, n, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for query, want := range map[string]string{
+		"exclude=true&role_name=cost_admin":      "cost_admin",
+		"exclude=true&role_display_name=cost%25": "cost%rate",
+		"exclude=true&role_name=%25":             "cost%rate",
+		"exclude=true&role_name=_":               "cost_admin",
+	} {
+		code, page, body := getGroupRoles(t, s, header, "g-empty", query)
+		if code != http.StatusOK || strings.Join(pageNames(page), ",") != want {
+			t.Errorf("%s = %d %v, want %s (body: %s)", query, code, pageNames(page), want, body)
+		}
+	}
+	code, roles, body := listRoles(t, s, header, "&name=cost_admin")
+	if code != http.StatusOK || sortedNames(roles) != "cost_admin" {
+		t.Errorf("role list name=cost_admin = %d %s, want cost_admin (body: %s)", code, sortedNames(roles), body)
+	}
+}
+
 // TestGroupRolesInvalidParams: upstream's 400 messages.
 func TestGroupRolesInvalidParams(t *testing.T) {
 	s, header := testServerSeeded(t)
@@ -259,6 +318,7 @@ func TestGroupRolesInvalidParams(t *testing.T) {
 		"exclude=yes":       "exclude query parameter value 'yes' is invalid. ['true', 'false'] are valid inputs.",
 		"role_system=maybe": "role_system query parameter value 'maybe' is invalid.",
 		"order_by=uuid":     "uuid is not a valid ordering field.",
+		"order_by=-":        "- is not a valid ordering field.",
 	}
 	for q, want := range cases {
 		code, _, body := getGroupRoles(t, s, header, "g-empty", q)

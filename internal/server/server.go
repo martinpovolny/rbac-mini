@@ -687,6 +687,10 @@ func (s *Server) handleRolesList(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(orderBy, "-") {
 		filter.Desc = true
 		orderBy = strings.TrimPrefix(orderBy, "-")
+		if orderBy == "" { // a bare "-" names no field
+			writeError(w, http.StatusBadRequest, "invalid order_by")
+			return
+		}
 	}
 	switch orderBy {
 	case "", "name":
@@ -1023,10 +1027,11 @@ func groupRoleFilter(q url.Values) (group.RoleFilter, string) {
 	}
 	orderBy := q.Get("order_by")
 	field := strings.TrimPrefix(orderBy, "-")
-	switch field {
-	case "", "name", "display_name", "modified", "policyCount":
+	switch {
+	case orderBy == "":
+	case field == "name", field == "display_name", field == "modified", field == "policyCount":
 		f.OrderBy, f.Desc = field, strings.HasPrefix(orderBy, "-")
-	default:
+	default: // also a bare "-", which names no field
 		return f, fmt.Sprintf("%s is not a valid ordering field. Valid values are ['name', 'display_name', "+
 			"'modified', 'policyCount', '-name', '-display_name', '-modified', '-policyCount']", orderBy)
 	}
@@ -1433,6 +1438,10 @@ func (s *Server) handleGroupsList(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(orderBy, "-") {
 		filter.Desc = true
 		orderBy = strings.TrimPrefix(orderBy, "-")
+		if orderBy == "" { // a bare "-" names no field
+			writeError(w, http.StatusBadRequest, "invalid order_by")
+			return
+		}
 	}
 	switch orderBy {
 	case "", "name":

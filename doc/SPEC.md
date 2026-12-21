@@ -83,10 +83,11 @@ diagrams) is in the operator's
     role dialog from `exclude=true` (COST-8763), so `meta.count` always counts
     every match, independent of `limit`/`offset`. Both modes honour
     `role_name`, `role_display_name`, `role_description` (case-insensitive
-    contains), `role_system` (`true|false`) and
+    contains; `%` and `_` match themselves, as do the role list's `name` and
+    `display_name` partial matches), `role_system` (`true|false`) and
     `order_by=[-](name|display_name|modified|policyCount)` (default `name`;
     ties break on `uuid`). An invalid `exclude`, `role_system` or `order_by`
-    → `400` with upstream's message. `role_external_tenant` is not supported
+    (including a bare `-`) → `400` with upstream's message. `role_external_tenant` is not supported
     (Mini has no external tenants).
   * `GET /api/rbac/v1/permissions/?allowed_only=&exclude_globals=` +
     `GET /api/rbac/v1/permissions/options/?field=application&allowed_only=` —
@@ -421,7 +422,7 @@ mirroring upstream's `*AccessPermission` classes:
 |---|---|
 | any request, org admin | always |
 | `GET /access/`, `/status/`, `/ready/`, `/metrics/` | any authenticated caller (koku reads `/access/` as the end user) |
-| `GET /roles/?system=true` (the list only; detail and `…/access/` ignore the parameter, so it opens nothing there) | any authenticated caller (upstream parity), unless `username=` is given: listing a user's roles needs `rbac:role:read` |
+| `GET /roles/?system=true` (the list only; detail and `…/access/` ignore the parameter, so it opens nothing there) | any authenticated caller (upstream parity), unless `username=` or `add_fields=groups_in`/`groups_in_count` is given: a user's roles and the org's group names need `rbac:role:read` (with it, `groups_in` is returned as upstream does) |
 | `GET` roles / groups (incl. `…/principals/`, `…/roles/`) / principals / permissions | `rbac:role:read` / `rbac:group:read` / `rbac:principal:read` / `rbac:permission:read` |
 | `POST/PUT/PATCH/DELETE` roles / groups | `rbac:role:write` / `rbac:group:write` |
 | `POST/DELETE /groups/{uuid}/principals/` | `rbac:group:write` **and** `rbac:principal:write` (membership is the escalation path) |

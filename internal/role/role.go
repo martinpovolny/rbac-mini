@@ -252,8 +252,8 @@ func List(db *store.DB, orgID string, f Filter, limit, offset int) (items []Role
 			where += ` AND LOWER(` + column + `) = ?`
 			args = append(args, strings.ToLower(value))
 		} else {
-			where += ` AND LOWER(` + column + `) LIKE ?`
-			args = append(args, "%"+strings.ToLower(value)+"%")
+			where += ` AND LOWER(` + column + `) LIKE ?` + store.LikeEscape
+			args = append(args, store.ContainsPattern(strings.ToLower(value)))
 		}
 	}
 	if f.Name != "" {

@@ -690,7 +690,7 @@
             "in": "query",
             "name": "add_fields",
             "required": false,
-            "description": "Comma-separated optional fields to add to each role: groups_in, groups_in_count, access. Any other value is a 400.",
+            "description": "Comma-separated optional fields to add to each role: groups_in, groups_in_count, access. Any other value is a 400. With system=true and no rbac:role:read grant, groups_in and groups_in_count are refused (403).",
             "schema": {
               "type": "array",
               "items": {
@@ -1973,7 +1973,7 @@
             "name": "role_name",
             "in": "query",
             "required": false,
-            "description": "Filter by role `name`, case-insensitive contains.",
+            "description": "Filter by role `name`, case-insensitive contains; % and _ match themselves.",
             "schema": {
               "type": "string"
             }
@@ -1982,7 +1982,7 @@
             "name": "role_display_name",
             "in": "query",
             "required": false,
-            "description": "Filter by role `display_name`, case-insensitive contains.",
+            "description": "Filter by role `display_name`, case-insensitive contains; % and _ match themselves.",
             "schema": {
               "type": "string"
             }
@@ -1991,7 +1991,7 @@
             "name": "role_description",
             "in": "query",
             "required": false,
-            "description": "Filter by role `description`, case-insensitive contains.",
+            "description": "Filter by role `description`, case-insensitive contains; % and _ match themselves.",
             "schema": {
               "type": "string"
             }
@@ -2009,7 +2009,7 @@
             "name": "order_by",
             "in": "query",
             "required": false,
-            "description": "Order by name (default), display_name, modified or policyCount; prefix with - for descending. Any other value is a 400.",
+            "description": "Order by name (default), display_name, modified or policyCount; prefix with - for descending. Any other value, including a bare -, is a 400.",
             "schema": {
               "type": "string",
               "enum": [
