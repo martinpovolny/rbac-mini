@@ -3033,7 +3033,7 @@
             "properties": {
               "policyCount": {
                 "type": "integer",
-                "description": "Number of policies (groups) holding the role."
+                "description": "Number of policies holding the role that belong to the requesting org or to the public tenant (default groups). Other orgs' assignments of a shared public role are not counted."
               },
               "accessCount": {
                 "type": "integer",

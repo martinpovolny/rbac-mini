@@ -202,7 +202,10 @@ them. The UI renders "Last modified" from `modified` on roles, groups, group
 roles and user-detail role rows.
 
 * Role list item: `uuid, name, display_name, description?, system, created,
-  modified, policyCount, accessCount` (counts always present, also when 0).
+  modified, policyCount, accessCount` (counts always present, also when 0;
+  `policyCount`, also for `order_by=policyCount`, counts only policies of the
+  requesting org and the public tenant, so other orgs' assignments of a
+  shared public role do not leak).
   `add_fields` adds `groups_in: [{name, uuid, description|null}]` (the org's
   groups holding the role, the public platform-default group, and for org
   admins the public admin-default group, as upstream `obtain_groups_in`),

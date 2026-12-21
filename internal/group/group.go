@@ -325,7 +325,7 @@ func Roles(db *store.DB, orgID, groupUUID string, f RoleFilter, limit, offset in
 	case "modified":
 		order = "r.modified"
 	case "policyCount":
-		order = `(SELECT COUNT(DISTINCT prl.policy_id) FROM policy_roles prl WHERE prl.role_id = r.id)`
+		order = role.PolicyCountExpr
 	default:
 		return nil, 0, fmt.Errorf("invalid order_by")
 	}
@@ -338,9 +338,13 @@ func Roles(db *store.DB, orgID, groupUUID string, f RoleFilter, limit, offset in
 	if err := db.QueryRow(`SELECT COUNT(*)`+from+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
+	pageArgs := append([]any{}, args...)
+	if f.OrderBy == "policyCount" {
+		pageArgs = append(pageArgs, orgID) // role.PolicyCountExpr placeholder
+	}
 	rows, err := db.Query(`SELECT r.uuid, r.name, r.display_name, COALESCE(r.description,''), r.system,
 		COALESCE(r.created,''), COALESCE(r.modified,'')`+from+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`,
-		append(args, limit, offset)...)
+		append(pageArgs, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}

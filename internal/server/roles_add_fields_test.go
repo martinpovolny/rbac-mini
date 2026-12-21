@@ -191,3 +191,71 @@ func TestRolesListAddFieldsInvalid(t *testing.T) {
 		t.Errorf("body = %s", body)
 	}
 }
+
+// TestRolesListPolicyCountIsTenantScoped: another org assigning a shared
+// public role to its own group must not change this org's policyCount, in
+// the field or in order_by=policyCount (role list and group roles).
+func TestRolesListPolicyCountIsTenantScoped(t *testing.T) {
+	s, header := testServerSeeded(t)
+	seedRoleListExtras(t, s)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatalf("seed %q: %v", q, err)
+		}
+	}
+	public := `(SELECT id FROM tenants WHERE tenant_name='public')`
+	exec(`INSERT INTO roles(uuid, name, created, modified, tenant_id) VALUES('r-shared','sharedRole','2024-01-01T00:00:00Z','2024-01-01T00:00:00Z',` + public + `)`)
+	// This org: groupA holds the shared role (one policy).
+	exec(`INSERT INTO policy_roles(policy_id, role_id) VALUES((SELECT id FROM policies WHERE uuid='pol-a'),(SELECT id FROM roles WHERE uuid='r-shared'))`)
+	// Another org: two groups hold it.
+	exec(`INSERT INTO tenants(org_id, tenant_name, account_id, ready) VALUES('300003','acct3333333','3333333',1)`)
+	other := `(SELECT id FROM tenants WHERE org_id='300003')`
+	for _, n := range []string{"1", "2"} {
+		exec(`INSERT INTO groups(uuid, name, tenant_id) VALUES('g-other` + n + `','other` + n + `',` + other + `)`)
+		exec(`INSERT INTO policies(uuid, name, group_id, tenant_id) VALUES('pol-other` + n + `','pol-other` + n + `',(SELECT id FROM groups WHERE uuid='g-other` + n + `'),` + other + `)`)
+		exec(`INSERT INTO policy_roles(policy_id, role_id) VALUES((SELECT id FROM policies WHERE uuid='pol-other` + n + `'),(SELECT id FROM roles WHERE uuid='r-shared'))`)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/rbac/v1/roles/?limit=100&name=sharedRole", nil)
+	req.Header.Set("X-Rh-Identity", header)
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	var body struct {
+		Data []listedRole `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Data) != 1 {
+		t.Fatalf("decode: %v, %d roles (body: %s)", err, len(body.Data), rec.Body.String())
+	}
+	if got := intOf(body.Data[0].PolicyCount); got != 1 {
+		t.Errorf("sharedRole policyCount = %d, want 1 (this org's policy only)", got)
+	}
+
+	// order_by=policyCount: roleA (3 policies) before sharedRole (1) before roleB (0).
+	code, roles, raw := listRoles(t, s, header, "&order_by=-policyCount&name=role")
+	if code != http.StatusOK {
+		t.Fatalf("order_by=-policyCount: %d %s", code, raw)
+	}
+	if intOf(roles["sharedRole"].PolicyCount) != 1 || intOf(roles["roleA"].PolicyCount) != 3 {
+		t.Errorf("policyCount roleA=%d sharedRole=%d, want 3 and 1", intOf(roles["roleA"].PolicyCount), intOf(roles["sharedRole"].PolicyCount))
+	}
+	if i, j, k := strings.Index(raw, `"roleA"`), strings.Index(raw, `"sharedRole"`), strings.Index(raw, `"roleB"`); !(i < j && j < k) {
+		t.Errorf("order_by=-policyCount order wrong: %s", raw)
+	}
+	gcode, page, graw := getGroupRoles(t, s, header, "g-a", "order_by=-policyCount")
+	if gcode != http.StatusOK || strings.Join(pageNames(page), ",") != "roleA,sharedRole" {
+		t.Errorf("group roles order_by=-policyCount = %d %v, want roleA,sharedRole (body: %s)", gcode, pageNames(page), graw)
+	}
+}
+
+// TestRolesListAddFieldsEmptyEntry: an empty entry in a non-empty add_fields
+// list is invalid (upstream splits on commas), not silently skipped.
+func TestRolesListAddFieldsEmptyEntry(t *testing.T) {
+	s, header := testServerSeeded(t)
+	for _, q := range []string{"&add_fields=groups_in,,access", "&add_fields=access,"} {
+		code, _, body := listRoles(t, s, header, q)
+		if code != http.StatusBadRequest || !strings.Contains(body, "add_fields query parameter value  is invalid") {
+			t.Errorf("%s: status %d body %s, want 400 for the empty entry", q, code, body)
+		}
+	}
+}

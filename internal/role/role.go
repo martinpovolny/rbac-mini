@@ -166,6 +166,15 @@ func Create(db *store.DB, orgID, name, displayName, description string, grants [
 	return Role{UUID: uuid, Name: name, DisplayName: displayName, Description: description}, nil
 }
 
+// PolicyCountExpr counts the policies holding role r that belong to the
+// requesting org or to the public tenant (platform and admin defaults). Other
+// orgs' policies on a shared public role are not counted: their assignments
+// must not leak across tenants. It takes one placeholder, the org ID.
+const PolicyCountExpr = `(SELECT COUNT(DISTINCT prl.policy_id) FROM policy_roles prl
+	JOIN policies pol ON pol.id = prl.policy_id
+	JOIN tenants pt ON pt.id = pol.tenant_id
+	WHERE prl.role_id = r.id AND (pt.org_id = ? OR pt.tenant_name = 'public'))`
+
 // List returns tenant (+public platform) roles ordered by name.
 // Filter mirrors the v1 role list parameters the UI uses (Django RoleFilter).
 // NameMatch empty or "partial" is a case-insensitive contains, "exact" is a
@@ -216,8 +225,7 @@ func List(db *store.DB, orgID string, f Filter, limit, offset int) (items []Role
 	case "modified":
 		order = "r.modified"
 	case "policyCount":
-		order = `(SELECT COUNT(DISTINCT pol.id) FROM policy_roles prl
-			JOIN policies pol ON pol.id = prl.policy_id WHERE prl.role_id = r.id)`
+		order = PolicyCountExpr
 	default:
 		return nil, 0, fmt.Errorf("invalid order_by")
 	}
@@ -233,12 +241,18 @@ func List(db *store.DB, orgID string, f Filter, limit, offset int) (items []Role
 	// (LIST_ROLE_FIELDS; policyCount = distinct policies, accessCount = access rows).
 	q := `SELECT r.uuid, r.name, r.display_name, COALESCE(r.description,''), r.system,
 		COALESCE(r.created,''), COALESCE(r.modified,''),
-		(SELECT COUNT(DISTINCT prl.policy_id) FROM policy_roles prl WHERE prl.role_id = r.id),
+		` + PolicyCountExpr + `,
 		(SELECT COUNT(*) FROM access a WHERE a.role_id = r.id)
 		FROM roles r JOIN tenants t ON t.id = r.tenant_id
 		WHERE` + where + ` ORDER BY ` + order + ` LIMIT ? OFFSET ?`
-	args = append(args, limit, offset)
-	if items, err = scanList(db, q, args); err != nil {
+	// Placeholders in text order: the select list's org ID, the WHERE
+	// arguments, the ORDER BY org ID (policyCount only), limit and offset.
+	listArgs := append([]any{orgID}, args...)
+	if f.OrderBy == "policyCount" {
+		listArgs = append(listArgs, orgID)
+	}
+	listArgs = append(listArgs, limit, offset)
+	if items, err = scanList(db, q, listArgs); err != nil {
 		return nil, 0, err
 	}
 	// Optional fields run after the list rows are closed: a single-connection
