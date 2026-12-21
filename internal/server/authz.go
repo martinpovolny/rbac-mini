@@ -28,7 +28,7 @@ type rbacGrant struct{ resource, verb string }
 //   - roles/groups/principals/permissions reads need rbac:<resource>:read,
 //     writes need rbac:<resource>:write (verb and resource accept "*");
 //     GET /roles/?system=true (the list, which filters to system roles) is open
-//     like upstream;
+//     like upstream, unless username= names a user whose roles it would show;
 //   - changing group membership (POST/DELETE .../groups/{uuid}/principals/)
 //     additionally needs rbac:principal:write;
 //   - anything else that mutates is org-admin only;
@@ -93,7 +93,10 @@ func requiredGrants(r *http.Request, safe bool) (need []rbacGrant, open bool) {
 		// Only the list route filters on ?system=; detail and /access/ ignore
 		// it, so honouring it there would expose custom roles. Same exact
 		// "true" the handler's queryBoolPtr accepts.
-		if resource == "role" && len(segments) == 1 && r.URL.Query().Get("system") == "true" {
+		// With username= the list shows that user's roles, so it needs
+		// rbac:role:read like any other read (COST-8762 user detail).
+		if resource == "role" && len(segments) == 1 && r.URL.Query().Get("system") == "true" &&
+			r.URL.Query().Get("username") == "" {
 			return nil, true
 		}
 		return []rbacGrant{{resource, "read"}}, false

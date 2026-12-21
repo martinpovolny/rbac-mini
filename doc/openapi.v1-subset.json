@@ -704,6 +704,29 @@
             },
             "explode": false,
             "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "description": "org_id (default): every role of the org and the public tenant. principal: the caller's effective roles (as username=<caller>). Case-insensitive; any other value is a 400.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "org_id",
+                "principal"
+              ],
+              "default": "org_id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "username",
+            "required": false,
+            "description": "List only this user's effective roles: the roles of the groups the user belongs to, the platform-default group, and for org admins the admin-default group. groups_in is computed for the user too. An unknown or inactive user has no roles. Requires rbac:role:read, also together with system=true.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {

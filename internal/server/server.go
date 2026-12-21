@@ -704,6 +704,39 @@ func (s *Server) handleRolesList(w http.ResponseWriter, r *http.Request) {
 	}
 	filter.Fields = fields
 	filter.Fields.OrgAdmin = user.Admin
+	// scope / username (upstream get_role_queryset): scope=principal without
+	// username means the caller; username lists that user's effective roles
+	// (the user-detail page). An unknown or inactive user has no roles.
+	scope := strings.ToLower(q.Get("scope"))
+	if scope != "" && scope != "org_id" && scope != "principal" {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf(
+			"scope query parameter value '%s' is invalid. ['org_id', 'principal'] are valid inputs.", q.Get("scope")))
+		return
+	}
+	username := q.Get("username")
+	if username == "" && scope == "principal" {
+		username = user.Username
+	}
+	if username != "" {
+		id, orgAdmin, found, err := role.LookupUser(s.db, user.OrgID, username)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		if !found {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"meta":  map[string]any{"count": 0, "limit": limit, "offset": offset},
+				"links": map[string]any{"first": linkURL(r, 0, limit), "next": nil, "last": linkURL(r, 0, limit)},
+				"data":  []role.Role{},
+			})
+			return
+		}
+		// The caller's own identity header is authoritative for their admin flag.
+		if strings.EqualFold(username, user.Username) && user.Admin {
+			orgAdmin = true
+		}
+		filter.Principal = &role.PrincipalScope{PrincipalID: id, OrgAdmin: orgAdmin}
+	}
 	items, total, err := role.List(s.db, user.OrgID, filter, limit, offset)
 	if err != nil {
 		writeStoreError(w, err)

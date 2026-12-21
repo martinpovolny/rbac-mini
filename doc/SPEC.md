@@ -60,11 +60,17 @@ diagrams) is in the operator's
     any other value → `400`, upstream `validate_and_get_additional_field_key`).
     The Roles page sends `add_fields=groups_in_count,groups_in,access` and
     renders its Groups and Permissions columns from `groups_in_count` and
-    `accessCount` (COST-8762). `scope` and `username` are ignored: the list and
-    `groups_in` are always computed for the org scope, so the user-detail
-    page's role table (rbac-ui `users/User.tsx`, `username=<user>`) is not
-    filtered to the user's roles (known gap). The UI's parameters per
-    endpoint are pinned in `internal/server/ui_params_contract_test.go`.
+    `accessCount` (COST-8762). `username=<user>` (the user-detail page,
+    rbac-ui `users/User.tsx`, with `add_fields=groups_in`) lists that user's
+    effective roles, as upstream `get_role_queryset`: the roles of the groups
+    the user belongs to, the platform-default group, and the admin-default
+    group when the stored principal is an org admin (or is the caller and
+    the identity header says so). `groups_in` is computed for that user. An
+    unknown or inactive user → empty list. `scope=principal` without
+    `username` means the caller; `scope` is `org_id` (default) or
+    `principal`, any other value → `400`. `username` needs `rbac:role:read`
+    even with `system=true` (§6.1). The UI's parameters per endpoint are
+    pinned in `internal/server/ui_params_contract_test.go`.
   * `GET /api/rbac/v1/groups/` + membership/role sub-paths used by the UI
     (list, detail, principals, roles) — Groups pages. The list honours
     `name` (with `name_match`), `platform_default`, `admin_default`,
@@ -415,7 +421,7 @@ mirroring upstream's `*AccessPermission` classes:
 |---|---|
 | any request, org admin | always |
 | `GET /access/`, `/status/`, `/ready/`, `/metrics/` | any authenticated caller (koku reads `/access/` as the end user) |
-| `GET /roles/?system=true` (the list only; detail and `…/access/` ignore the parameter, so it opens nothing there) | any authenticated caller (upstream parity) |
+| `GET /roles/?system=true` (the list only; detail and `…/access/` ignore the parameter, so it opens nothing there) | any authenticated caller (upstream parity), unless `username=` is given: listing a user's roles needs `rbac:role:read` |
 | `GET` roles / groups (incl. `…/principals/`, `…/roles/`) / principals / permissions | `rbac:role:read` / `rbac:group:read` / `rbac:principal:read` / `rbac:permission:read` |
 | `POST/PUT/PATCH/DELETE` roles / groups | `rbac:role:write` / `rbac:group:write` |
 | `POST/DELETE /groups/{uuid}/principals/` | `rbac:group:write` **and** `rbac:principal:write` (membership is the escalation path) |

@@ -33,13 +33,9 @@ var uiParams = map[string][]string{
 }
 
 // uiUnsupported: parameters the UI sends that rbac-mini ignores on purpose
-// or has not implemented yet. They must not be declared in the OpenAPI subset.
-var uiUnsupported = map[string]map[string]string{
-	"/roles/": {
-		"scope":    "always answered for the org scope; the UI sends scope=org_id",
-		"username": "not implemented: the user-detail page's role list (users/User.tsx) is not filtered to the user's roles",
-	},
-}
+// or has not implemented yet, each with the reason. They must not be declared
+// in the OpenAPI subset. Empty: every parameter the UI sends is implemented.
+var uiUnsupported = map[string]map[string]string{}
 
 func declaredGetParams(t *testing.T, spec map[string]any, path string) map[string]bool {
 	t.Helper()

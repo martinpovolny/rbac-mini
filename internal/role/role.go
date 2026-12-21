@@ -35,6 +35,56 @@ type GroupRef struct {
 	Description *string `json:"description"`
 }
 
+// PrincipalScope restricts the role list to one user's effective roles
+// (upstream username= / scope=principal): the roles of the groups the
+// principal is a member of, the platform-default group, and for org admins
+// the admin-default group, as access.Query computes access.
+type PrincipalScope struct {
+	PrincipalID int64
+	OrgAdmin    bool
+}
+
+// LookupUser finds an active user principal of orgID by username (stored
+// lower-case). found is false for an unknown or inactive user.
+func LookupUser(db *store.DB, orgID, username string) (id int64, orgAdmin, found bool, err error) {
+	var admin int
+	err = db.QueryRow(`SELECT pr.id, pr.is_org_admin FROM principals pr
+		JOIN tenants t ON t.id = pr.tenant_id
+		WHERE t.org_id = ? AND pr.username = ? AND pr.type = 'user' AND pr.is_active = 1`,
+		orgID, strings.ToLower(username)).Scan(&id, &admin)
+	if err == sql.ErrNoRows {
+		return 0, false, false, nil
+	}
+	if err != nil {
+		return 0, false, false, err
+	}
+	return id, admin != 0, true, nil
+}
+
+// principalGroups is the group condition (alias g) for a principal's
+// effective groups. Placeholders: principal ID, org ID, org ID, and one more
+// org ID when orgAdmin.
+func principalGroups(orgAdmin bool) string {
+	cond := `(g.id IN (SELECT gp.group_id FROM group_principals gp WHERE gp.principal_id = ?)
+			AND g.tenant_id = (SELECT id FROM tenants WHERE org_id = ?))
+		OR (g.platform_default = 1 AND g.admin_default = 0 AND g.tenant_id IN (
+			(SELECT id FROM tenants WHERE org_id = ?), (SELECT id FROM tenants WHERE tenant_name = 'public')))`
+	if orgAdmin {
+		cond += `
+		OR (g.admin_default = 1 AND g.tenant_id IN (
+			(SELECT id FROM tenants WHERE org_id = ?), (SELECT id FROM tenants WHERE tenant_name = 'public')))`
+	}
+	return cond
+}
+
+func principalGroupArgs(orgID string, p *PrincipalScope) []any {
+	args := []any{p.PrincipalID, orgID, orgID}
+	if p.OrgAdmin {
+		args = append(args, orgID)
+	}
+	return args
+}
+
 // ListFields selects the optional role list fields (upstream add_fields:
 // groups_in_count, groups_in, access).
 type ListFields struct {
@@ -189,6 +239,9 @@ type Filter struct {
 	Desc    bool
 	// Fields selects the optional fields (add_fields).
 	Fields ListFields
+	// Principal, when set, lists only that principal's effective roles and
+	// computes groups_in for that principal.
+	Principal *PrincipalScope
 }
 
 func List(db *store.DB, orgID string, f Filter, limit, offset int) (items []Role, total int, err error) {
@@ -216,6 +269,13 @@ func List(db *store.DB, orgID string, f Filter, limit, offset int) (items []Role
 		} else {
 			args = append(args, 0)
 		}
+	}
+	if f.Principal != nil {
+		where += ` AND EXISTS (SELECT 1 FROM policy_roles prl
+			JOIN policies pol ON pol.id = prl.policy_id
+			JOIN groups g ON g.id = pol.group_id
+			WHERE prl.role_id = r.id AND (` + principalGroups(f.Principal.OrgAdmin) + `))`
+		args = append(args, principalGroupArgs(orgID, f.Principal)...)
 	}
 	order := "LOWER(r.name)"
 	switch f.OrderBy {
@@ -259,7 +319,7 @@ func List(db *store.DB, orgID string, f Filter, limit, offset int) (items []Role
 	// pool (SQLite) cannot serve a second query while rows are open.
 	for i := range items {
 		if f.Fields.GroupsIn || f.Fields.GroupsInCount {
-			groups, err := groupsIn(db, orgID, items[i].UUID, f.Fields.OrgAdmin)
+			groups, err := groupsIn(db, orgID, items[i].UUID, f.Fields.OrgAdmin, f.Principal)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -371,13 +431,22 @@ func loadAccess(db *store.DB, roleUUID string) ([]access.Entry, error) {
 	return entries, nil
 }
 
-// groupsIn mirrors upstream obtain_groups_in for the org scope: the org's
+// groupsIn mirrors upstream obtain_groups_in. For the org scope: the org's
 // groups holding the role through a policy, the public platform-default
-// group, and for org admins the public admin-default group.
-func groupsIn(db *store.DB, orgID, roleUUID string, orgAdmin bool) ([]GroupRef, error) {
-	adminClause := ""
+// group, and for org admins the public admin-default group. With a
+// principal: that principal's effective groups (principalGroups) holding the
+// role, with the principal's own org-admin flag.
+func groupsIn(db *store.DB, orgID, roleUUID string, orgAdmin bool, principal *PrincipalScope) ([]GroupRef, error) {
+	cond := `g.tenant_id = (SELECT id FROM tenants WHERE org_id = ?)
+			OR (g.platform_default = 1 AND g.admin_default = 0
+				AND g.tenant_id = (SELECT id FROM tenants WHERE tenant_name = 'public'))`
+	condArgs := []any{orgID}
 	if orgAdmin {
-		adminClause = ` OR (g.admin_default = 1 AND g.tenant_id = (SELECT id FROM tenants WHERE tenant_name = 'public'))`
+		cond += ` OR (g.admin_default = 1 AND g.tenant_id = (SELECT id FROM tenants WHERE tenant_name = 'public'))`
+	}
+	if principal != nil {
+		cond = principalGroups(principal.OrgAdmin)
+		condArgs = principalGroupArgs(orgID, principal)
 	}
 	// EXISTS instead of SELECT DISTINCT: Postgres rejects DISTINCT with an
 	// ORDER BY expression (LOWER) that is not in the select list.
@@ -387,12 +456,8 @@ func groupsIn(db *store.DB, orgID, roleUUID string, orgAdmin bool) ([]GroupRef, 
 				JOIN policy_roles prl ON prl.policy_id = pol.id
 				JOIN roles r ON r.id = prl.role_id
 				WHERE pol.group_id = g.id AND r.uuid = ?)
-		AND (
-			g.tenant_id = (SELECT id FROM tenants WHERE org_id = ?)
-			OR (g.platform_default = 1 AND g.admin_default = 0
-				AND g.tenant_id = (SELECT id FROM tenants WHERE tenant_name = 'public'))`+adminClause+`
-		)
-		ORDER BY LOWER(g.name)`, roleUUID, orgID)
+		AND (`+cond+`)
+		ORDER BY LOWER(g.name)`, append([]any{roleUUID}, condArgs...)...)
 	if err != nil {
 		return nil, err
 	}
