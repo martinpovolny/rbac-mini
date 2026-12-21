@@ -696,6 +696,14 @@ func (s *Server) handleRolesList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid order_by")
 		return
 	}
+	fields, invalid := roleListFields(q.Get("add_fields"))
+	if invalid != "" {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("add_fields query parameter value %s is invalid. "+
+			"Valid inputs are ['groups_in_count', 'groups_in', 'access'].", invalid))
+		return
+	}
+	filter.Fields = fields
+	filter.Fields.OrgAdmin = user.Admin
 	items, total, err := role.List(s.db, user.OrgID, filter, limit, offset)
 	if err != nil {
 		writeStoreError(w, err)
@@ -710,6 +718,29 @@ func (s *Server) handleRolesList(w http.ResponseWriter, r *http.Request) {
 		},
 		"data": items,
 	})
+}
+
+// roleListFields parses add_fields on GET /roles/ (upstream
+// validate_and_get_additional_field_key: comma-separated, each one of
+// groups_in_count, groups_in, access; anything else is a 400). It returns
+// the first invalid value, or "" when all are valid.
+func roleListFields(raw string) (f role.ListFields, invalid string) {
+	if raw == "" {
+		return f, ""
+	}
+	for _, field := range strings.Split(raw, ",") {
+		switch field {
+		case "groups_in_count":
+			f.GroupsInCount = true
+		case "groups_in":
+			f.GroupsIn = true
+		case "access":
+			f.Access = true
+		default:
+			return f, field
+		}
+	}
+	return f, ""
 }
 
 // roleWriteError maps domain errors to v1 responses.

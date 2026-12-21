@@ -685,6 +685,25 @@
                 "policyCount"
               ]
             }
+          },
+          {
+            "in": "query",
+            "name": "add_fields",
+            "required": false,
+            "description": "Comma-separated optional fields to add to each role: groups_in, groups_in_count, access. Any other value is a 400.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "groups_in",
+                  "groups_in_count",
+                  "access"
+                ]
+              }
+            },
+            "explode": false,
+            "style": "form"
           }
         ],
         "responses": {
@@ -1562,7 +1581,10 @@
             "description": "The principal type to add or remove. Service account membership requires an org administrator.",
             "schema": {
               "type": "string",
-              "enum": ["user", "service-account"],
+              "enum": [
+                "user",
+                "service-account"
+              ],
               "default": "user"
             }
           }
@@ -1798,7 +1820,10 @@
             "description": "The principal type to add or remove. Service account membership requires an org administrator.",
             "schema": {
               "type": "string",
-              "enum": ["user", "service-account"],
+              "enum": [
+                "user",
+                "service-account"
+              ],
               "default": "user"
             }
           },
@@ -2528,7 +2553,7 @@
               "data": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/RoleOut"
+                  "$ref": "#/components/schemas/RoleListItem"
                 }
               }
             }
@@ -2922,6 +2947,66 @@
             }
           }
         }
+      },
+      "RoleListItem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RoleOut"
+          },
+          {
+            "type": "object",
+            "required": [
+              "policyCount",
+              "accessCount"
+            ],
+            "properties": {
+              "policyCount": {
+                "type": "integer",
+                "description": "Number of policies (groups) holding the role."
+              },
+              "accessCount": {
+                "type": "integer",
+                "description": "Number of access grants in the role."
+              },
+              "groups_in_count": {
+                "type": "integer",
+                "description": "With add_fields=groups_in_count: number of groups listed in groups_in."
+              },
+              "groups_in": {
+                "type": "array",
+                "description": "With add_fields=groups_in: the org's groups holding the role, the platform-default group, and for org admins the admin-default group.",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "uuid",
+                    "description"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "uuid": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  }
+                }
+              },
+              "access": {
+                "type": "array",
+                "description": "With add_fields=access: the role's access grants.",
+                "items": {
+                  "$ref": "#/components/schemas/Access"
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "parameters": {

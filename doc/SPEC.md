@@ -55,7 +55,13 @@ diagrams) is in the operator's
     `application ∈ ROLE_CREATE_ALLOW_LIST`
     ([management/role/view.py:validate_role](https://github.com/RedHatInsights/insights-rbac/blob/master/rbac/management/role/view.py)); `resourceDefinitions: []`
     means global scope and is valid. The list honours `name`/`display_name`
-    with `name_match`, `system`, and `order_by=[-](name|display_name|modified|policyCount)`.
+    with `name_match`, `system`, `order_by=[-](name|display_name|modified|policyCount)`,
+    and `add_fields` (comma-separated `groups_in`, `groups_in_count`, `access`;
+    any other value → `400`, upstream `validate_and_get_additional_field_key`).
+    The Roles page sends `add_fields=groups_in_count,groups_in,access` and
+    renders its Groups and Permissions columns from `groups_in_count` and
+    `accessCount` (COST-8762). `scope=principal` / `username` are not
+    supported: `groups_in` is always computed for the org scope.
   * `GET /api/rbac/v1/groups/` + membership/role sub-paths used by the UI
     (list, detail, principals, roles) — Groups pages. The list honours
     `name` (with `name_match`), `platform_default`, `admin_default`,
@@ -181,7 +187,14 @@ them. The UI renders "Last modified" from `modified` on roles, groups, group
 roles and user-detail role rows.
 
 * Role list item: `uuid, name, display_name, description?, system, created,
-  modified`. Role detail adds `access: [{permission, resourceDefinitions}]`.
+  modified, policyCount, accessCount` (counts always present, also when 0).
+  `add_fields` adds `groups_in: [{name, uuid, description|null}]` (the org's
+  groups holding the role, the public platform-default group, and for org
+  admins the public admin-default group, as upstream `obtain_groups_in`),
+  `groups_in_count` (its length) and `access`. Upstream's always-present
+  `applications`, `platform_default`, `admin_default`, `external_role_id` and
+  `external_tenant` are not returned. Role detail adds
+  `access: [{permission, resourceDefinitions}]`.
 * Group list/detail: `uuid, name, description?, principalCount, roleCount,
   platform_default, admin_default, system, created, modified`.
 * Group members and `?username_only=true` return the principal contract from

@@ -20,7 +20,30 @@ type Role struct {
 	Created     string         `json:"created"`
 	Modified    string         `json:"modified"`
 	Access      []access.Entry `json:"access,omitempty"`
-	PolicyCount int            `json:"policyCount,omitempty"`
+	// List-only fields (upstream LIST_ROLE_FIELDS + add_fields). Pointers so
+	// endpoints that do not compute them omit them instead of reporting 0.
+	PolicyCount   *int        `json:"policyCount,omitempty"`
+	AccessCount   *int        `json:"accessCount,omitempty"`
+	GroupsIn      *[]GroupRef `json:"groups_in,omitempty"`
+	GroupsInCount *int        `json:"groups_in_count,omitempty"`
+}
+
+// GroupRef is one entry of groups_in (upstream: name, uuid, description).
+type GroupRef struct {
+	Name        string  `json:"name"`
+	UUID        string  `json:"uuid"`
+	Description *string `json:"description"`
+}
+
+// ListFields selects the optional role list fields (upstream add_fields:
+// groups_in_count, groups_in, access).
+type ListFields struct {
+	GroupsIn      bool
+	GroupsInCount bool
+	Access        bool
+	// OrgAdmin adds the admin-default groups to groups_in, as upstream
+	// obtain_groups_in does for org admins.
+	OrgAdmin bool
 }
 
 // AccessIn is one access grant in a create/update payload.
@@ -155,6 +178,8 @@ type Filter struct {
 	// OrderBy is "name" (default), "display_name" or "policyCount".
 	OrderBy string
 	Desc    bool
+	// Fields selects the optional fields (add_fields).
+	Fields ListFields
 }
 
 func List(db *store.DB, orgID string, f Filter, limit, offset int) (items []Role, total int, err error) {
@@ -204,31 +229,67 @@ func List(db *store.DB, orgID string, f Filter, limit, offset int) (items []Role
 		JOIN tenants t ON t.id = r.tenant_id WHERE`+where, args...).Scan(&count); err != nil {
 		return nil, 0, err
 	}
+	// policyCount and accessCount are on every listed role, as upstream
+	// (LIST_ROLE_FIELDS; policyCount = distinct policies, accessCount = access rows).
 	q := `SELECT r.uuid, r.name, r.display_name, COALESCE(r.description,''), r.system,
-		COALESCE(r.created,''), COALESCE(r.modified,'')
+		COALESCE(r.created,''), COALESCE(r.modified,''),
+		(SELECT COUNT(DISTINCT prl.policy_id) FROM policy_roles prl WHERE prl.role_id = r.id),
+		(SELECT COUNT(*) FROM access a WHERE a.role_id = r.id)
 		FROM roles r JOIN tenants t ON t.id = r.tenant_id
 		WHERE` + where + ` ORDER BY ` + order + ` LIMIT ? OFFSET ?`
 	args = append(args, limit, offset)
-	rows, err := db.Query(q, args...)
-	if err != nil {
+	if items, err = scanList(db, q, args); err != nil {
 		return nil, 0, err
 	}
+	// Optional fields run after the list rows are closed: a single-connection
+	// pool (SQLite) cannot serve a second query while rows are open.
+	for i := range items {
+		if f.Fields.GroupsIn || f.Fields.GroupsInCount {
+			groups, err := groupsIn(db, orgID, items[i].UUID, f.Fields.OrgAdmin)
+			if err != nil {
+				return nil, 0, err
+			}
+			if f.Fields.GroupsIn {
+				items[i].GroupsIn = &groups
+			}
+			if f.Fields.GroupsInCount {
+				n := len(groups)
+				items[i].GroupsInCount = &n
+			}
+		}
+		if f.Fields.Access {
+			if items[i].Access, err = loadAccess(db, items[i].UUID); err != nil {
+				return nil, 0, err
+			}
+		}
+	}
+	return items, count, nil
+}
+
+func scanList(db *store.DB, q string, args []any) ([]Role, error) {
+	rows, err := db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
 	defer func() { _ = rows.Close() }()
-	items = []Role{}
+	items := []Role{}
 	for rows.Next() {
 		var r Role
-		var system int
+		var system, policyCount, accessCount int
 		var desc string
-		if err := rows.Scan(&r.UUID, &r.Name, &r.DisplayName, &desc, &system, &r.Created, &r.Modified); err != nil {
-			return nil, 0, err
+		if err := rows.Scan(&r.UUID, &r.Name, &r.DisplayName, &desc, &system, &r.Created, &r.Modified,
+			&policyCount, &accessCount); err != nil {
+			return nil, err
 		}
 		if desc != "" {
 			r.Description = desc
 		}
 		r.System = system != 0
+		r.PolicyCount = &policyCount
+		r.AccessCount = &accessCount
 		items = append(items, r)
 	}
-	return items, count, rows.Err()
+	return items, rows.Err()
 }
 
 // Get returns a role with its access grants, tenant- or public-scoped.
@@ -246,14 +307,22 @@ func Get(db *store.DB, orgID, uuid string) (Role, error) {
 		return Role{}, err
 	}
 	r.System = system != 0
+	if r.Access, err = loadAccess(db, uuid); err != nil {
+		return Role{}, err
+	}
+	return r, nil
+}
+
+// loadAccess returns a role's access grants grouped by permission.
+func loadAccess(db *store.DB, roleUUID string) ([]access.Entry, error) {
 	rows, err := db.Query(`SELECT DISTINCT p.permission, rd.attribute_filter
 		FROM access a
 		JOIN permissions p ON p.id = a.permission_id
 		LEFT JOIN resource_definitions rd ON rd.access_id = a.id
 		WHERE a.role_id = (SELECT id FROM roles WHERE uuid = ?)
-		ORDER BY p.permission`, uuid)
+		ORDER BY p.permission`, roleUUID)
 	if err != nil {
-		return Role{}, err
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	byPerm := map[string]*access.Entry{}
@@ -262,7 +331,7 @@ func Get(db *store.DB, orgID, uuid string) (Role, error) {
 		var perm string
 		var s sql.NullString
 		if err := rows.Scan(&perm, &s); err != nil {
-			return Role{}, err
+			return nil, err
 		}
 		e, ok := byPerm[perm]
 		if !ok {
@@ -273,19 +342,60 @@ func Get(db *store.DB, orgID, uuid string) (Role, error) {
 		if s.Valid && s.String != "" && s.String != "{}" {
 			var af map[string]any
 			if err := json.Unmarshal([]byte(s.String), &af); err != nil {
-				return Role{}, err
+				return nil, err
 			}
 			e.ResourceDefinitions = append(e.ResourceDefinitions, access.ResourceDefinition{AttributeFilter: af})
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return Role{}, err
+		return nil, err
 	}
-	r.Access = []access.Entry{}
+	entries := []access.Entry{}
 	for _, perm := range order {
-		r.Access = append(r.Access, *byPerm[perm])
+		entries = append(entries, *byPerm[perm])
 	}
-	return r, nil
+	return entries, nil
+}
+
+// groupsIn mirrors upstream obtain_groups_in for the org scope: the org's
+// groups holding the role through a policy, the public platform-default
+// group, and for org admins the public admin-default group.
+func groupsIn(db *store.DB, orgID, roleUUID string, orgAdmin bool) ([]GroupRef, error) {
+	adminClause := ""
+	if orgAdmin {
+		adminClause = ` OR (g.admin_default = 1 AND g.tenant_id = (SELECT id FROM tenants WHERE tenant_name = 'public'))`
+	}
+	// EXISTS instead of SELECT DISTINCT: Postgres rejects DISTINCT with an
+	// ORDER BY expression (LOWER) that is not in the select list.
+	rows, err := db.Query(`SELECT g.name, g.uuid, COALESCE(g.description,'')
+		FROM groups g
+		WHERE EXISTS (SELECT 1 FROM policies pol
+				JOIN policy_roles prl ON prl.policy_id = pol.id
+				JOIN roles r ON r.id = prl.role_id
+				WHERE pol.group_id = g.id AND r.uuid = ?)
+		AND (
+			g.tenant_id = (SELECT id FROM tenants WHERE org_id = ?)
+			OR (g.platform_default = 1 AND g.admin_default = 0
+				AND g.tenant_id = (SELECT id FROM tenants WHERE tenant_name = 'public'))`+adminClause+`
+		)
+		ORDER BY LOWER(g.name)`, roleUUID, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	groups := []GroupRef{}
+	for rows.Next() {
+		var g GroupRef
+		var desc string
+		if err := rows.Scan(&g.Name, &g.UUID, &desc); err != nil {
+			return nil, err
+		}
+		if desc != "" {
+			g.Description = &desc
+		}
+		groups = append(groups, g)
+	}
+	return groups, rows.Err()
 }
 
 // ErrSystemProtected is returned for writes to system roles.
