@@ -88,7 +88,11 @@ diagrams) is in the operator's
     `order_by=[-](name|display_name|modified|policyCount)` (default `name`;
     ties break on `uuid`). An invalid `exclude`, `role_system` or `order_by`
     (including a bare `-`) → `400` with upstream's message. `role_external_tenant` is not supported
-    (Mini has no external tenants).
+    (Mini has no external tenants). The `exclude=true` candidates name roles
+    outside the group, so a caller who is not an org admin and has no
+    `rbac:role:read` gets an empty list (upstream builds it from the caller's
+    visible roles, `get_role_queryset`); the held-roles listing needs only
+    `rbac:group:read`.
   * `GET /api/rbac/v1/permissions/?allowed_only=&exclude_globals=` +
     `GET /api/rbac/v1/permissions/options/?field=application&allowed_only=` —
     wizard Step 2 (`allowed_only` filters to `ROLE_CREATE_ALLOW_LIST`).
@@ -209,7 +213,8 @@ them. The UI renders "Last modified" from `modified` on roles, groups, group
 roles and user-detail role rows.
 
 * Role list item: `uuid, name, display_name, description?, system, created,
-  modified, policyCount, accessCount` (counts always present, also when 0;
+  modified, policyCount, accessCount`, ordered by `order_by` with ties broken
+  on `uuid` so pages do not skip or repeat roles (counts always present, also when 0;
   `policyCount`, also for `order_by=policyCount`, counts only policies of the
   requesting org and the public tenant, so other orgs' assignments of a
   shared public role do not leak).
@@ -427,6 +432,7 @@ mirroring upstream's `*AccessPermission` classes:
 | `GET /access/`, `/status/`, `/ready/`, `/metrics/` | any authenticated caller (koku reads `/access/` as the end user) |
 | `GET /roles/?system=true` (the list only; detail and `…/access/` ignore the parameter, so it opens nothing there) | any authenticated caller (upstream parity), unless `username=` or `add_fields=groups_in`/`groups_in_count` is given: a user's roles and the org's group names need `rbac:role:read` (with it, `groups_in` is returned as upstream does) |
 | `GET` roles / groups (incl. `…/principals/`, `…/roles/`) / principals / permissions | `rbac:role:read` / `rbac:group:read` / `rbac:principal:read` / `rbac:permission:read` |
+| `GET /groups/{uuid}/roles/?exclude=true` (roles the group does not hold) | `rbac:group:read` to reach the route; without `rbac:role:read` the list is empty |
 | `POST/PUT/PATCH/DELETE` roles / groups | `rbac:role:write` / `rbac:group:write` |
 | `POST/DELETE /groups/{uuid}/principals/` | `rbac:group:write` **and** `rbac:principal:write` (membership is the escalation path) |
 | any other mutating request | org admin only |

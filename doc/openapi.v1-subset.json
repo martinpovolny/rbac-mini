@@ -675,7 +675,7 @@
             "in": "query",
             "name": "order_by",
             "required": false,
-            "description": "Order by field; prefix with - for descending.",
+            "description": "Order by field; prefix with - for descending. Ties are broken on uuid.",
             "schema": {
               "type": "string",
               "enum": [
@@ -1963,7 +1963,7 @@
             "name": "exclude",
             "in": "query",
             "required": false,
-            "description": "true: the org and public roles the group does not hold (what the UI offers in Add role); false (default): the roles the group holds. Case-insensitive; any other value is a 400. meta.count counts every match, independent of limit and offset.",
+            "description": "true: the org and public roles the group does not hold (what the UI offers in Add role); false (default): the roles the group holds. Case-insensitive; any other value is a 400. meta.count counts every match, independent of limit and offset. Without rbac:role:read (and not an org admin) the exclude=true list is empty.",
             "schema": {
               "type": "boolean",
               "default": false

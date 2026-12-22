@@ -295,6 +295,9 @@ func List(db *store.DB, orgID string, f Filter, limit, offset int) (items []Role
 	if f.Desc {
 		order += " DESC"
 	}
+	// uuid breaks ties (equal display names or modified times) so pages do not
+	// skip or repeat roles, as in the group roles list.
+	order += ", r.uuid"
 	var count int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM roles r
 		JOIN tenants t ON t.id = r.tenant_id WHERE`+where, args...).Scan(&count); err != nil {

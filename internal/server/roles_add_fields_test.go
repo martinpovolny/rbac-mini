@@ -298,3 +298,37 @@ func TestRolesListSystemOpenPathHidesGroups(t *testing.T) {
 		}
 	}
 }
+
+// TestRolesListOrderTieBreak: roles with equal sort keys are ordered by uuid,
+// so a page walk (rbac-ui orders by display_name) sees each role exactly once.
+func TestRolesListOrderTieBreak(t *testing.T) {
+	s, header := testServerSeeded(t)
+	for _, uuid := range []string{"r-tie-3", "r-tie-1", "r-tie-2"} {
+		if _, err := s.db.Exec(`INSERT INTO roles(uuid, name, display_name, modified, tenant_id) VALUES(?, ?, 'Same display name', '2024-01-01T00:00:00Z',
+			(SELECT id FROM tenants WHERE org_id='100001'))`, uuid, "role-"+uuid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, order := range []string{"display_name", "-display_name", "modified"} {
+		var walked []string
+		for offset := 0; offset < 3; offset++ {
+			req := httptest.NewRequest(http.MethodGet,
+				"/api/rbac/v1/roles/?display_name=Same&limit=1&order_by="+order+"&offset="+itoa(offset), nil)
+			req.Header.Set("X-Rh-Identity", header)
+			rec := httptest.NewRecorder()
+			s.ServeHTTP(rec, req)
+			var body struct {
+				Data []struct {
+					UUID string `json:"uuid"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Data) != 1 {
+				t.Fatalf("order %s offset %d: %v %d items (body: %s)", order, offset, err, len(body.Data), rec.Body.String())
+			}
+			walked = append(walked, body.Data[0].UUID)
+		}
+		if strings.Join(walked, ",") != "r-tie-1,r-tie-2,r-tie-3" {
+			t.Errorf("order_by=%s walk = %v, want each tied role once in uuid order", order, walked)
+		}
+	}
+}

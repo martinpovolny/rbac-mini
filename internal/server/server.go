@@ -979,6 +979,27 @@ func (s *Server) handleGroupRoles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
+	if filter.Exclude {
+		// The candidate list names roles outside the group, so it is limited
+		// to callers who may read the role list (upstream: empty otherwise).
+		allowed, err := s.canReadRoles(user)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		if !allowed {
+			if _, _, err := group.Roles(s.db, user.OrgID, r.PathValue("uuid"), group.RoleFilter{}, 1, 0); err != nil {
+				writeNotFoundOrStoreError(w, err) // unknown group stays a 404
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"meta":  map[string]any{"count": 0, "limit": limit, "offset": offset},
+				"links": map[string]any{"first": linkURL(r, 0, limit), "next": nil, "last": linkURL(r, 0, limit)},
+				"data":  []role.Role{},
+			})
+			return
+		}
+	}
 	items, total, err := group.Roles(s.db, user.OrgID, r.PathValue("uuid"), filter, limit, offset)
 	if err != nil {
 		writeNotFoundOrStoreError(w, err)

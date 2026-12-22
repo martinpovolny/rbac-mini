@@ -332,3 +332,38 @@ func itoa(n int) string {
 	raw, _ := json.Marshal(n)
 	return string(raw)
 }
+
+// TestGroupRolesExcludeNeedsRoleRead: group read alone lists the roles a
+// group holds, but the exclude=true candidates (roles outside the group) need
+// the role list too, as upstream (get_role_queryset): otherwise the list is
+// empty, not the names GET /roles/ would hide.
+func TestGroupRolesExcludeNeedsRoleRead(t *testing.T) {
+	s, _ := testServerSeeded(t)
+	seedGroupRoleExtras(t, s)
+	grantRBAC(t, s.db, "groupreader", false, "rbac:group:read")
+	grantRBAC(t, s.db, "bothreader", false, "rbac:group:read", "rbac:role:read")
+	groupReader := mint(t, "100001", "groupreader", false)
+	bothReader := mint(t, "100001", "bothreader", false)
+
+	code, page, body := getGroupRoles(t, s, groupReader, "g-a", "exclude=true&limit=100")
+	if code != http.StatusOK || page.Meta.Count != 0 || len(page.Data) != 0 {
+		t.Errorf("group read only, exclude=true = %d %v (count %d), want 200 and none (body: %s)", code, pageNames(page), page.Meta.Count, body)
+	}
+	code, page, body = getGroupRoles(t, s, groupReader, "g-a", "")
+	if code != http.StatusOK || strings.Join(pageNames(page), ",") != "roleA" {
+		t.Errorf("group read only, assigned = %d %v, want roleA (body: %s)", code, pageNames(page), body)
+	}
+	if code, _, body = getGroupRoles(t, s, groupReader, "no-such-group", "exclude=true"); code != http.StatusNotFound {
+		t.Errorf("group read only, unknown group: status %d, want 404 (body: %s)", code, body)
+	}
+	code, page, body = getGroupRoles(t, s, bothReader, "g-a", "exclude=true&role_name=role&limit=100")
+	// grantRBAC gives each test user its own role (role-<username>) outside
+	// groupA. Compare as a set: Postgres collation ignores the hyphen when
+	// sorting, SQLite does not.
+	want := "role-bothreader,role-groupreader,roleB,roleC"
+	got := pageNames(page)
+	sort.Strings(got)
+	if code != http.StatusOK || strings.Join(got, ",") != want {
+		t.Errorf("group and role read, exclude=true = %d %v, want %s (body: %s)", code, pageNames(page), want, body)
+	}
+}

@@ -132,6 +132,22 @@ func hasGrant(entries []access.Entry, g rbacGrant) bool {
 	return false
 }
 
+// canReadRoles reports whether the caller may see the org's role list: org
+// admins, or an unconditional rbac:role:read grant. GET /groups/{uuid}/roles/
+// needs only group read, so its exclude=true candidate list (roles the group
+// does not hold) asks this too, as upstream builds that list from the
+// caller's visible roles (get_role_queryset).
+func (s *Server) canReadRoles(user identity.User) (bool, error) {
+	if user.Admin {
+		return true, nil
+	}
+	entries, err := access.Query(s.db, user.OrgID, user.Username, user.PrincipalType(), []string{"rbac"}, false)
+	if err != nil {
+		return false, err
+	}
+	return hasGrant(entries, rbacGrant{"role", "read"}), nil
+}
+
 // requestsGroupFields reports whether add_fields asks for groups_in or
 // groups_in_count, which name the org's groups.
 func requestsGroupFields(addFields string) bool {
