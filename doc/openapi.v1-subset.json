@@ -2729,7 +2729,8 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/Access"
-                }
+                },
+                "description": "Always present; [] for a role without grants (never omitted or null)."
               }
             }
           }
@@ -3093,7 +3094,7 @@
               },
               "access": {
                 "type": "array",
-                "description": "With add_fields=access: the role's access grants.",
+                "description": "With add_fields=access: the role's access grants; [] for a role without grants.",
                 "items": {
                   "$ref": "#/components/schemas/Access"
                 }

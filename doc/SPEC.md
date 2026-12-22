@@ -219,7 +219,10 @@ roles and user-detail role rows.
   `groups_in_count` (its length) and `access`. Upstream's always-present
   `applications`, `platform_default`, `admin_default`, `external_role_id` and
   `external_tenant` are not returned. Role detail adds
-  `access: [{permission, resourceDefinitions}]`.
+  `access: [{permission, resourceDefinitions}]`, always present: a role
+  without grants returns `"access": []`, never an omitted field or `null`
+  (COST-8767; rbac-ui's Add permissions wizard maps over it). The same holds
+  for `access` in the list with `add_fields=access`.
 * Group list/detail: `uuid, name, description?, principalCount, roleCount,
   platform_default, admin_default, system, created, modified`.
 * Group members and `?username_only=true` return the principal contract from

@@ -1495,14 +1495,18 @@ func (s *Server) handleRoleAccess(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	total := len(role.Access)
+	entries := []access.Entry{}
+	if role.Access != nil {
+		entries = *role.Access
+	}
+	total := len(entries)
 	var page []access.Entry
 	if offset < total {
 		end := offset + limit
 		if end > total {
 			end = total
 		}
-		page = role.Access[offset:end]
+		page = entries[offset:end]
 	} else {
 		page = []access.Entry{}
 	}

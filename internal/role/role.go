@@ -12,14 +12,17 @@ import (
 
 // Role mirrors the v1 API role shape.
 type Role struct {
-	UUID        string         `json:"uuid"`
-	Name        string         `json:"name"`
-	DisplayName string         `json:"display_name"`
-	Description string         `json:"description,omitempty"`
-	System      bool           `json:"system"`
-	Created     string         `json:"created"`
-	Modified    string         `json:"modified"`
-	Access      []access.Entry `json:"access,omitempty"`
+	UUID        string `json:"uuid"`
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name"`
+	Description string `json:"description,omitempty"`
+	System      bool   `json:"system"`
+	Created     string `json:"created"`
+	Modified    string `json:"modified"`
+	// Access is nil when not computed (omitted) and an empty slice for a role
+	// without grants, which serializes as "access": [] (COST-8767: the role
+	// detail must always carry the array; rbac-ui maps over it).
+	Access *[]access.Entry `json:"access,omitempty"`
 	// List-only fields (upstream LIST_ROLE_FIELDS + add_fields). Pointers so
 	// endpoints that do not compute them omit them instead of reporting 0.
 	PolicyCount   *int        `json:"policyCount,omitempty"`
@@ -332,9 +335,11 @@ func List(db *store.DB, orgID string, f Filter, limit, offset int) (items []Role
 			}
 		}
 		if f.Fields.Access {
-			if items[i].Access, err = loadAccess(db, items[i].UUID); err != nil {
+			entries, err := loadAccess(db, items[i].UUID)
+			if err != nil {
 				return nil, 0, err
 			}
+			items[i].Access = &entries
 		}
 	}
 	return items, count, nil
@@ -381,9 +386,11 @@ func Get(db *store.DB, orgID, uuid string) (Role, error) {
 		return Role{}, err
 	}
 	r.System = system != 0
-	if r.Access, err = loadAccess(db, uuid); err != nil {
+	entries, err := loadAccess(db, uuid)
+	if err != nil {
 		return Role{}, err
 	}
+	r.Access = &entries
 	return r, nil
 }
 
