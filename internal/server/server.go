@@ -687,6 +687,10 @@ func (s *Server) handleRolesList(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(orderBy, "-") {
 		filter.Desc = true
 		orderBy = strings.TrimPrefix(orderBy, "-")
+		if orderBy == "" { // a bare "-" names no field
+			writeError(w, http.StatusBadRequest, "invalid order_by")
+			return
+		}
 	}
 	switch orderBy {
 	case "", "name":
@@ -695,6 +699,47 @@ func (s *Server) handleRolesList(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusBadRequest, "invalid order_by")
 		return
+	}
+	fields, invalid, ok := roleListFields(q.Get("add_fields"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("add_fields query parameter value %s is invalid. "+
+			"Valid inputs are ['groups_in_count', 'groups_in', 'access'].", invalid))
+		return
+	}
+	filter.Fields = fields
+	filter.Fields.OrgAdmin = user.Admin
+	// scope / username (upstream get_role_queryset): scope=principal without
+	// username means the caller; username lists that user's effective roles
+	// (the user-detail page). An unknown or inactive user has no roles.
+	scope := strings.ToLower(q.Get("scope"))
+	if scope != "" && scope != "org_id" && scope != "principal" {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf(
+			"scope query parameter value '%s' is invalid. ['org_id', 'principal'] are valid inputs.", q.Get("scope")))
+		return
+	}
+	username := q.Get("username")
+	if username == "" && scope == "principal" {
+		username = user.Username
+	}
+	if username != "" {
+		id, orgAdmin, found, err := role.LookupUser(s.db, user.OrgID, username)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		if !found {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"meta":  map[string]any{"count": 0, "limit": limit, "offset": offset},
+				"links": map[string]any{"first": linkURL(r, 0, limit), "next": nil, "last": linkURL(r, 0, limit)},
+				"data":  []role.Role{},
+			})
+			return
+		}
+		// The caller's own identity header is authoritative for their admin flag.
+		if strings.EqualFold(username, user.Username) && user.Admin {
+			orgAdmin = true
+		}
+		filter.Principal = &role.PrincipalScope{PrincipalID: id, OrgAdmin: orgAdmin}
 	}
 	items, total, err := role.List(s.db, user.OrgID, filter, limit, offset)
 	if err != nil {
@@ -710,6 +755,30 @@ func (s *Server) handleRolesList(w http.ResponseWriter, r *http.Request) {
 		},
 		"data": items,
 	})
+}
+
+// roleListFields parses add_fields on GET /roles/ (upstream
+// validate_and_get_additional_field_key: comma-separated, each one of
+// groups_in_count, groups_in, access; anything else, including an empty
+// entry such as in "groups_in,,access", is a 400). ok is false with the
+// first invalid value; an absent or empty parameter is valid.
+func roleListFields(raw string) (f role.ListFields, invalid string, ok bool) {
+	if raw == "" {
+		return f, "", true
+	}
+	for _, field := range strings.Split(raw, ",") {
+		switch field {
+		case "groups_in_count":
+			f.GroupsInCount = true
+		case "groups_in":
+			f.GroupsIn = true
+		case "access":
+			f.Access = true
+		default:
+			return f, field, false
+		}
+	}
+	return f, "", true
 }
 
 // roleWriteError maps domain errors to v1 responses.
@@ -837,7 +906,7 @@ func (s *Server) handleGroupRolesAssign(w http.ResponseWriter, r *http.Request) 
 		groupRolesWriteError(w, err)
 		return
 	}
-	items, _, err := group.Roles(s.db, user.OrgID, r.PathValue("uuid"), 1000, 0)
+	items, _, err := group.Roles(s.db, user.OrgID, r.PathValue("uuid"), group.RoleFilter{}, 1000, 0)
 	if err != nil {
 		groupRolesWriteError(w, err)
 		return
@@ -905,7 +974,33 @@ func (s *Server) handleGroupRoles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	items, total, err := group.Roles(s.db, user.OrgID, r.PathValue("uuid"), limit, offset)
+	filter, msg := groupRoleFilter(q)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if filter.Exclude {
+		// The candidate list names roles outside the group, so it is limited
+		// to callers who may read the role list (upstream: empty otherwise).
+		allowed, err := s.canReadRoles(user)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		if !allowed {
+			if _, _, err := group.Roles(s.db, user.OrgID, r.PathValue("uuid"), group.RoleFilter{}, 1, 0); err != nil {
+				writeNotFoundOrStoreError(w, err) // unknown group stays a 404
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"meta":  map[string]any{"count": 0, "limit": limit, "offset": offset},
+				"links": map[string]any{"first": linkURL(r, 0, limit), "next": nil, "last": linkURL(r, 0, limit)},
+				"data":  []role.Role{},
+			})
+			return
+		}
+	}
+	items, total, err := group.Roles(s.db, user.OrgID, r.PathValue("uuid"), filter, limit, offset)
 	if err != nil {
 		writeNotFoundOrStoreError(w, err)
 		return
@@ -919,6 +1014,49 @@ func (s *Server) handleGroupRoles(w http.ResponseWriter, r *http.Request) {
 		},
 		"data": items,
 	})
+}
+
+// groupRoleFilter parses GET /groups/{uuid}/roles/ parameters as upstream
+// obtain_roles does: exclude (true|false, any case), role_name,
+// role_display_name, role_description (case-insensitive contains),
+// role_system (true|false) and order_by. It returns upstream's 400 message
+// for an invalid value, or "".
+func groupRoleFilter(q url.Values) (group.RoleFilter, string) {
+	f := group.RoleFilter{
+		Name:        q.Get("role_name"),
+		DisplayName: q.Get("role_display_name"),
+		Description: q.Get("role_description"),
+	}
+	trueFalse := func(key string) (*bool, string) {
+		raw := q.Get(key)
+		switch strings.ToLower(raw) {
+		case "":
+			return nil, ""
+		case "true", "false":
+			v := strings.EqualFold(raw, "true")
+			return &v, ""
+		}
+		return nil, fmt.Sprintf("%s query parameter value '%s' is invalid. ['true', 'false'] are valid inputs.", key, raw)
+	}
+	exclude, msg := trueFalse("exclude")
+	if msg != "" {
+		return f, msg
+	}
+	f.Exclude = exclude != nil && *exclude
+	if f.System, msg = trueFalse("role_system"); msg != "" {
+		return f, msg
+	}
+	orderBy := q.Get("order_by")
+	field := strings.TrimPrefix(orderBy, "-")
+	switch {
+	case orderBy == "":
+	case field == "name", field == "display_name", field == "modified", field == "policyCount":
+		f.OrderBy, f.Desc = field, strings.HasPrefix(orderBy, "-")
+	default: // also a bare "-", which names no field
+		return f, fmt.Sprintf("%s is not a valid ordering field. Valid values are ['name', 'display_name', "+
+			"'modified', 'policyCount', '-name', '-display_name', '-modified', '-policyCount']", orderBy)
+	}
+	return f, ""
 }
 
 // groupMembersBody parses member payloads: upstream's
@@ -1321,6 +1459,10 @@ func (s *Server) handleGroupsList(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(orderBy, "-") {
 		filter.Desc = true
 		orderBy = strings.TrimPrefix(orderBy, "-")
+		if orderBy == "" { // a bare "-" names no field
+			writeError(w, http.StatusBadRequest, "invalid order_by")
+			return
+		}
 	}
 	switch orderBy {
 	case "", "name":
@@ -1374,14 +1516,18 @@ func (s *Server) handleRoleAccess(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	total := len(role.Access)
+	entries := []access.Entry{}
+	if role.Access != nil {
+		entries = *role.Access
+	}
+	total := len(entries)
 	var page []access.Entry
 	if offset < total {
 		end := offset + limit
 		if end > total {
 			end = total
 		}
-		page = role.Access[offset:end]
+		page = entries[offset:end]
 	} else {
 		page = []access.Entry{}
 	}

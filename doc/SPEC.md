@@ -55,12 +55,44 @@ diagrams) is in the operator's
     `application ∈ ROLE_CREATE_ALLOW_LIST`
     ([management/role/view.py:validate_role](https://github.com/RedHatInsights/insights-rbac/blob/master/rbac/management/role/view.py)); `resourceDefinitions: []`
     means global scope and is valid. The list honours `name`/`display_name`
-    with `name_match`, `system`, and `order_by=[-](name|display_name|modified|policyCount)`.
+    with `name_match`, `system`, `order_by=[-](name|display_name|modified|policyCount)`,
+    and `add_fields` (comma-separated `groups_in`, `groups_in_count`, `access`;
+    any other value → `400`, upstream `validate_and_get_additional_field_key`).
+    The Roles page sends `add_fields=groups_in_count,groups_in,access` and
+    renders its Groups and Permissions columns from `groups_in_count` and
+    `accessCount` (COST-8762). `username=<user>` (the user-detail page,
+    rbac-ui `users/User.tsx`, with `add_fields=groups_in`) lists that user's
+    effective roles, as upstream `get_role_queryset`: the roles of the groups
+    the user belongs to, the platform-default group, and the admin-default
+    group when the stored principal is an org admin (or is the caller and
+    the identity header says so). `groups_in` is computed for that user. An
+    unknown or inactive user → empty list. `scope=principal` without
+    `username` means the caller; `scope` is `org_id` (default) or
+    `principal`, any other value → `400`. `username` needs `rbac:role:read`
+    even with `system=true` (§6.1). The UI's parameters per endpoint are
+    pinned in `internal/server/ui_params_contract_test.go`.
   * `GET /api/rbac/v1/groups/` + membership/role sub-paths used by the UI
     (list, detail, principals, roles) — Groups pages. The list honours
     `name` (with `name_match`), `platform_default`, `admin_default`,
     `system`, and `order_by=[-](name|modified|principalCount|policyCount)`.
     Group members reuse the principal contract and filters.
+    `GET .../groups/{uuid}/roles/` lists the roles the group holds, or with
+    `exclude=true` (case-insensitive) the org and public roles it does not
+    hold, as upstream `obtain_roles_with_exclusion`. The RBAC UI enables
+    **Add role** from `exclude=true&limit=1` `meta.count` and fills the Add
+    role dialog from `exclude=true` (COST-8763), so `meta.count` always counts
+    every match, independent of `limit`/`offset`. Both modes honour
+    `role_name`, `role_display_name`, `role_description` (case-insensitive
+    contains; `%` and `_` match themselves, as do the role list's `name` and
+    `display_name` partial matches), `role_system` (`true|false`) and
+    `order_by=[-](name|display_name|modified|policyCount)` (default `name`;
+    ties break on `uuid`). An invalid `exclude`, `role_system` or `order_by`
+    (including a bare `-`) → `400` with upstream's message. `role_external_tenant` is not supported
+    (Mini has no external tenants). The `exclude=true` candidates name roles
+    outside the group, so a caller who is not an org admin and has no
+    `rbac:role:read` gets an empty list (upstream builds it from the caller's
+    visible roles, `get_role_queryset`); the held-roles listing needs only
+    `rbac:group:read`.
   * `GET /api/rbac/v1/permissions/?allowed_only=&exclude_globals=` +
     `GET /api/rbac/v1/permissions/options/?field=application&allowed_only=` —
     wizard Step 2 (`allowed_only` filters to `ROLE_CREATE_ALLOW_LIST`).
@@ -181,7 +213,21 @@ them. The UI renders "Last modified" from `modified` on roles, groups, group
 roles and user-detail role rows.
 
 * Role list item: `uuid, name, display_name, description?, system, created,
-  modified`. Role detail adds `access: [{permission, resourceDefinitions}]`.
+  modified, policyCount, accessCount`, ordered by `order_by` with ties broken
+  on `uuid` so pages do not skip or repeat roles (counts always present, also when 0;
+  `policyCount`, also for `order_by=policyCount`, counts only policies of the
+  requesting org and the public tenant, so other orgs' assignments of a
+  shared public role do not leak).
+  `add_fields` adds `groups_in: [{name, uuid, description|null}]` (the org's
+  groups holding the role, the public platform-default group, and for org
+  admins the public admin-default group, as upstream `obtain_groups_in`),
+  `groups_in_count` (its length) and `access`. Upstream's always-present
+  `applications`, `platform_default`, `admin_default`, `external_role_id` and
+  `external_tenant` are not returned. Role detail adds
+  `access: [{permission, resourceDefinitions}]`, always present: a role
+  without grants returns `"access": []`, never an omitted field or `null`
+  (COST-8767; rbac-ui's Add permissions wizard maps over it). The same holds
+  for `access` in the list with `add_fields=access`.
 * Group list/detail: `uuid, name, description?, principalCount, roleCount,
   platform_default, admin_default, system, created, modified`.
 * Group members and `?username_only=true` return the principal contract from
@@ -384,8 +430,9 @@ mirroring upstream's `*AccessPermission` classes:
 |---|---|
 | any request, org admin | always |
 | `GET /access/`, `/status/`, `/ready/`, `/metrics/` | any authenticated caller (koku reads `/access/` as the end user) |
-| `GET /roles/?system=true` (the list only; detail and `…/access/` ignore the parameter, so it opens nothing there) | any authenticated caller (upstream parity) |
+| `GET /roles/?system=true` (the list only; detail and `…/access/` ignore the parameter, so it opens nothing there) | any authenticated caller (upstream parity), unless `username=` or `add_fields=groups_in`/`groups_in_count` is given: a user's roles and the org's group names need `rbac:role:read` (with it, `groups_in` is returned as upstream does) |
 | `GET` roles / groups (incl. `…/principals/`, `…/roles/`) / principals / permissions | `rbac:role:read` / `rbac:group:read` / `rbac:principal:read` / `rbac:permission:read` |
+| `GET /groups/{uuid}/roles/?exclude=true` (roles the group does not hold) | `rbac:group:read` to reach the route; without `rbac:role:read` the list is empty |
 | `POST/PUT/PATCH/DELETE` roles / groups | `rbac:role:write` / `rbac:group:write` |
 | `POST/DELETE /groups/{uuid}/principals/` | `rbac:group:write` **and** `rbac:principal:write` (membership is the escalation path) |
 | any other mutating request | org admin only |

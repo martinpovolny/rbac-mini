@@ -675,7 +675,7 @@
             "in": "query",
             "name": "order_by",
             "required": false,
-            "description": "Order by field; prefix with - for descending.",
+            "description": "Order by field; prefix with - for descending. Ties are broken on uuid.",
             "schema": {
               "type": "string",
               "enum": [
@@ -684,6 +684,48 @@
                 "modified",
                 "policyCount"
               ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "add_fields",
+            "required": false,
+            "description": "Comma-separated optional fields to add to each role: groups_in, groups_in_count, access. Any other value is a 400. With system=true and no rbac:role:read grant, groups_in and groups_in_count are refused (403).",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "groups_in",
+                  "groups_in_count",
+                  "access"
+                ]
+              }
+            },
+            "explode": false,
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "description": "org_id (default): every role of the org and the public tenant. principal: the caller's effective roles (as username=<caller>). Case-insensitive; any other value is a 400.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "org_id",
+                "principal"
+              ],
+              "default": "org_id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "username",
+            "required": false,
+            "description": "List only this user's effective roles: the roles of the groups the user belongs to, the platform-default group, and for org admins the admin-default group. groups_in is computed for the user too. An unknown or inactive user has no roles. Requires rbac:role:read, also together with system=true.",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -697,6 +739,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Bad Input"
           },
           "401": {
             "description": "Unauthorized"
@@ -1562,7 +1607,10 @@
             "description": "The principal type to add or remove. Service account membership requires an org administrator.",
             "schema": {
               "type": "string",
-              "enum": ["user", "service-account"],
+              "enum": [
+                "user",
+                "service-account"
+              ],
               "default": "user"
             }
           }
@@ -1798,7 +1846,10 @@
             "description": "The principal type to add or remove. Service account membership requires an org administrator.",
             "schema": {
               "type": "string",
-              "enum": ["user", "service-account"],
+              "enum": [
+                "user",
+                "service-account"
+              ],
               "default": "user"
             }
           },
@@ -1907,6 +1958,71 @@
           },
           {
             "$ref": "#/components/parameters/QueryOffset"
+          },
+          {
+            "name": "exclude",
+            "in": "query",
+            "required": false,
+            "description": "true: the org and public roles the group does not hold (what the UI offers in Add role); false (default): the roles the group holds. Case-insensitive; any other value is a 400. meta.count counts every match, independent of limit and offset. Without rbac:role:read (and not an org admin) the exclude=true list is empty.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "role_name",
+            "in": "query",
+            "required": false,
+            "description": "Filter by role `name`, case-insensitive contains; % and _ match themselves.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "role_display_name",
+            "in": "query",
+            "required": false,
+            "description": "Filter by role `display_name`, case-insensitive contains; % and _ match themselves.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "role_description",
+            "in": "query",
+            "required": false,
+            "description": "Filter by role `description`, case-insensitive contains; % and _ match themselves.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "role_system",
+            "in": "query",
+            "required": false,
+            "description": "Filter by the system flag (true or false; any other value is a 400).",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "order_by",
+            "in": "query",
+            "required": false,
+            "description": "Order by name (default), display_name, modified or policyCount; prefix with - for descending. Any other value, including a bare -, is a 400.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "name",
+                "display_name",
+                "modified",
+                "policyCount",
+                "-name",
+                "-display_name",
+                "-modified",
+                "-policyCount"
+              ]
+            }
           }
         ],
         "responses": {
@@ -1919,6 +2035,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Bad Input"
           },
           "401": {
             "description": "Unauthorized"
@@ -2528,7 +2647,7 @@
               "data": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/RoleOut"
+                  "$ref": "#/components/schemas/RoleListItem"
                 }
               }
             }
@@ -2610,7 +2729,8 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/Access"
-                }
+                },
+                "description": "Always present; [] for a role without grants (never omitted or null)."
               }
             }
           }
@@ -2922,6 +3042,66 @@
             }
           }
         }
+      },
+      "RoleListItem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RoleOut"
+          },
+          {
+            "type": "object",
+            "required": [
+              "policyCount",
+              "accessCount"
+            ],
+            "properties": {
+              "policyCount": {
+                "type": "integer",
+                "description": "Number of policies holding the role that belong to the requesting org or to the public tenant (default groups). Other orgs' assignments of a shared public role are not counted."
+              },
+              "accessCount": {
+                "type": "integer",
+                "description": "Number of access grants in the role."
+              },
+              "groups_in_count": {
+                "type": "integer",
+                "description": "With add_fields=groups_in_count: number of groups listed in groups_in."
+              },
+              "groups_in": {
+                "type": "array",
+                "description": "With add_fields=groups_in: the org's groups holding the role, the platform-default group, and for org admins the admin-default group.",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "uuid",
+                    "description"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "uuid": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  }
+                }
+              },
+              "access": {
+                "type": "array",
+                "description": "With add_fields=access: the role's access grants; [] for a role without grants.",
+                "items": {
+                  "$ref": "#/components/schemas/Access"
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "parameters": {

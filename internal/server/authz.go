@@ -28,7 +28,8 @@ type rbacGrant struct{ resource, verb string }
 //   - roles/groups/principals/permissions reads need rbac:<resource>:read,
 //     writes need rbac:<resource>:write (verb and resource accept "*");
 //     GET /roles/?system=true (the list, which filters to system roles) is open
-//     like upstream;
+//     like upstream, unless username= or add_fields=groups_in[_count] asks
+//     for a user's roles or the org's groups;
 //   - changing group membership (POST/DELETE .../groups/{uuid}/principals/)
 //     additionally needs rbac:principal:write;
 //   - anything else that mutates is org-admin only;
@@ -93,7 +94,12 @@ func requiredGrants(r *http.Request, safe bool) (need []rbacGrant, open bool) {
 		// Only the list route filters on ?system=; detail and /access/ ignore
 		// it, so honouring it there would expose custom roles. Same exact
 		// "true" the handler's queryBoolPtr accepts.
-		if resource == "role" && len(segments) == 1 && r.URL.Query().Get("system") == "true" {
+		// The open system-role list must not reveal more than system roles:
+		// username= shows a user's roles and groups_in/groups_in_count name
+		// the org's groups, so both need rbac:role:read like any other read.
+		q := r.URL.Query()
+		if resource == "role" && len(segments) == 1 && q.Get("system") == "true" &&
+			q.Get("username") == "" && !requestsGroupFields(q.Get("add_fields")) {
 			return nil, true
 		}
 		return []rbacGrant{{resource, "read"}}, false
@@ -120,6 +126,33 @@ func hasGrant(entries []access.Entry, g rbacGrant) bool {
 			continue
 		}
 		if (parts[1] == g.resource || parts[1] == "*") && (parts[2] == g.verb || parts[2] == "*") {
+			return true
+		}
+	}
+	return false
+}
+
+// canReadRoles reports whether the caller may see the org's role list: org
+// admins, or an unconditional rbac:role:read grant. GET /groups/{uuid}/roles/
+// needs only group read, so its exclude=true candidate list (roles the group
+// does not hold) asks this too, as upstream builds that list from the
+// caller's visible roles (get_role_queryset).
+func (s *Server) canReadRoles(user identity.User) (bool, error) {
+	if user.Admin {
+		return true, nil
+	}
+	entries, err := access.Query(s.db, user.OrgID, user.Username, user.PrincipalType(), []string{"rbac"}, false)
+	if err != nil {
+		return false, err
+	}
+	return hasGrant(entries, rbacGrant{"role", "read"}), nil
+}
+
+// requestsGroupFields reports whether add_fields asks for groups_in or
+// groups_in_count, which name the org's groups.
+func requestsGroupFields(addFields string) bool {
+	for _, field := range strings.Split(addFields, ",") {
+		if field == "groups_in" || field == "groups_in_count" {
 			return true
 		}
 	}
